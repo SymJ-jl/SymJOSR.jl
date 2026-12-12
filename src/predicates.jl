@@ -39,20 +39,22 @@ function _realval(u)
     abs(imag(v)) <= 1e-12 * max(1, abs(real(v))) ? real(v) : nothing
 end
 
-# u == v as expressions: canonical forms first; a rational expression in its symbols
-# (+, *, integer powers) over a common denominator, which decides it; simplify
-# otherwise. (simplify on the large polynomial differences of 1.1.3.x guards took
-# seconds a call.)
+# u == v as expressions. As RUBI's EqQ, PossibleZeroQ[u - v] first: a difference clearly
+# nonzero at a generic point (in Float64, confirmed to 256 bits) is not zero. Otherwise exactly: a
+# rational expression in its symbols (+, *, integer powers) over a common denominator,
+# which decides it; simplify otherwise. (cancel first took most of 2.3 #105's time:
+# Int[F^u (v + w) y] tries EqQ[D[v y/(u' log F)], w y] for each way to split the sum
+# v + w, 23 s for 8.3 #120's partial fractions; simplify on the large polynomial
+# differences of 1.1.3.x guards took seconds a call.)
 function _eq(u, v)
     d = _s(u) - _s(v)
     iszero(d) && return true
     _isnum(d) && return false
+    _numerically_nonzero(d, _s(u), _s(v)) && return false
     if _is_ratexpr(d)
         w = try cancel(d) catch err; err isa InterruptException && rethrow(); nothing end
         w === nothing || return iszero(w)
     end
-    # simplify is slow (trig, roots): a difference clearly nonzero at a point is not zero
-    _numerically_nonzero(d, _s(u), _s(v)) && return false
     iszero(simplify(d))
 end
 
@@ -70,21 +72,40 @@ function _value_at(u::Sym, x::Sym = Sym(:𝓍), xv = 0.43 + 0.29im)
         nothing
     end
 end
-# d = u - v is not zero at a generic point (a test that never wrongly says nonzero for an
-# exact zero, as the value of an exact zero is 0). Its rounding error is relative to the
-# sizes of what is added, d's terms as well as u and v: EqQ[h^2 - 2 g h - g^2, 0] with
-# g, h ~ 10^8 in sqrt(2) (1.2.1.5 #48's guard, after #54) has terms ~ 10^17 and a value ~ 10
-# in floating point, where u - v alone gave a scale ~ 10, and so "nonzero": #54 then took
-# its own results again and again, with ever larger coefficients (1.2.1.5 #78, #85, ...).
+# the same, to 256 bits, at an exact rational point (subs, then SymJ's evaluator in
+# Complex{BigFloat}); nothing when it can't be computed (a function without a BigFloat
+# method). (Naming the symbols' values instead, _ev(u, _Named((; a = …)), …), compiled
+# the evaluator again for each set of names: 15 s for 200 guards.)
+function _value_big(u::Sym, x::Sym = Sym(:𝓍), xv = 43 // 100 + 29 // 100 * im)
+    syms = sort!(filter(s -> !isequal(s, x), collect(SymJ.free_symbols(u))); by = string)
+    ps = Pair[s => Sym((31 + 7k) // 100 + (17 + 5k) // 100 * im) for (k, s) in enumerate(syms)]
+    has(u, x) && push!(ps, x => Sym(xv))
+    try
+        w = isempty(ps) ? u : subs(u, ps...)
+        setprecision(BigFloat, 256) do
+            v = SymJ._ev(w, SymJ._Named(NamedTuple()), Complex{BigFloat}, Ref{Union{Nothing,Sym}}(nothing))
+            v isa Number && isfinite(v) ? Complex{BigFloat}(v) : nothing
+        end
+    catch err
+        err isa InterruptException && rethrow()
+        nothing
+    end
+end
+# d = u - v is not zero at a generic point: clearly nonzero in Float64 (relative to |u| +
+# |v|), and still so evaluated to 256 bits, where an exact zero's value is its rounding
+# error, ~1e-77 of the sizes of what is added ("nonzero" there: over 1e-40 of 1 + |u| +
+# |v|). The 256-bit value only confirms a Float64 "nonzero": in Float64, EqQ[h^2 - 2 g h
+# - g^2, 0] with g, h ~ 10^8 in sqrt(2), 1.2.1.5 #48's guard after #54, has terms ~ 10^17
+# and a value ~ 10 (1.2.1.5 #78, #85, ...: #54 then took its own results again and again).
 function _numerically_nonzero(d::Sym, u::Sym, v::Sym)
     dv = _value_at(d)
     dv === nothing && return false
-    scale = 1.0
-    for w in (u, v, (d.kind == SymJ.ADD ? d.args : ())...)
-        wv = _value_at(w)
-        wv === nothing || (scale += abs(wv))
-    end
-    abs(dv) > 1e-8 * scale
+    uv, vv = _value_at(u), _value_at(v)
+    scale = 1 + (uv === nothing ? 0.0 : abs(uv)) + (vv === nothing ? 0.0 : abs(vv))
+    abs(dv) > 1e-8 * scale || return false
+    db = _value_big(d)
+    db === nothing && return false
+    abs(db) > big(10.0)^-40 * scale
 end
 
 # built from symbols and exact numbers with +, * and integer powers

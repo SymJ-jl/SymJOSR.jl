@@ -1278,3 +1278,19 @@ end
     r = S.integrate(f, X; timeout = 60)
     @test r !== nothing && S._verify(r, f)
 end
+
+@testset "EqQ: a numeric test first (Float64, confirmed to 256 bits)" begin
+    X = S.X
+    @syms a b c d
+    h = 247732375 * sqrt(Sym(2)) / 4 - Sym(373112575) / 4
+    g = -310422475 * sqrt(Sym(2)) / 2 + Sym(868577325) / 4
+    e = (h^2 - 2g * h - g^2) * (a + X)                    # zero, cancellation inside a product
+    @test S.FUNCS["EqQ"](e, Sym(0))
+    @test S.FUNCS["NeQ"](e + a // 10^20, Sym(0))
+    @test S.FUNCS["EqQ"]((a + b)^2, a^2 + 2a * b + b^2) && !S.FUNCS["EqQ"]((a + b)^2, a^2 + b^2)
+    # 8.3 #120, E_{-3}(a + b x)/(c + d x): 2.3 #105's EqQ on each split of a sum
+    f = S.read_osr(Any["Multiply", Any["ExpIntegralE", -3, Any["Add", "a", Any["Multiply", "b", "x"]]],
+                        Any["Power", Any["Add", "c", Any["Multiply", "d", "x"]], -1]])
+    r = S.integrate(f, X; timeout = 120)
+    @test r !== nothing && S._verify(r, f)
+end
