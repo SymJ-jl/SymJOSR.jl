@@ -4,6 +4,11 @@ on:
     types:
       - created
   workflow_dispatch:
+permissions:
+  # the SymJ-jl organization's default workflow token is read-only; TagBot creates tags
+  # and releases (contents) and reads the registry PR comment (issues)
+  contents: write
+  issues: read
 jobs:
   TagBot:
     if: github.event_name == 'workflow_dispatch' || github.actor == 'JuliaTagBot'

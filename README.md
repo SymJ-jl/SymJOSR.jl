@@ -1,7 +1,7 @@
 # SymJOSR
 
 Rule sets from [OpenSymbolicRules](https://github.com/OpenSymbolicRules) (OSR) for
-[SymJ](https://github.com/jverzani/SymJ.jl). The first is RUBI, Albert Rich's
+[SymJ](https://github.com/SymJ-jl/SymJ.jl). The first is RUBI, Albert Rich's
 rule-based integrator, from the
 [OSR Integration](https://github.com/OpenSymbolicRules/Integration) JSON files.
 
