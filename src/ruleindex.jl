@@ -153,10 +153,11 @@ _transcendental(u::Sym) =
 # for exponent: each k matches one factor of the integrand, so the pattern matches a
 # product of at most n factors (its numeric coefficient aside). (Not a plain slot, which
 # takes a product of factors, nor a power of a product, (d sec(x))^m, which is d^m
-# sec(x)^m.) SymJ's _quickfail rejects a product with too few factors, not one with too
-# many; the matcher finds that out after giving the integrand's factors to the k's every
-# way it can (~11^4 ways for 1.1.1.4 #42's four linear factors on a product of 11). (See
-# notes/symj-handoff-quickfail-upper-bound.md: in SymJ, this would hold at every level.)
+# sec(x)^m.) Before SymJ #318 the matcher found that out only after giving the
+# integrand's factors to the k's every way it can (~11^4 ways for 1.1.1.4 #42's four
+# linear factors on a product of 11). SymJ's _quickfail now rejects too many factors or
+# terms at every level of a pattern; this check is kept because it skips the rule
+# without calling its matcher (trig problems ~15% slower without it).
 function _max_factors(r)
     p = r.pattern
     (p isa AbstractVector && length(p) == 3 && p[1] == "Int" && p[2] isa AbstractVector &&
