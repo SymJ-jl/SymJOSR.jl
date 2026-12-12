@@ -6,7 +6,7 @@ progress rather than pass or fail.
 ## Apostol problems
 
 175 integrands from the completeness benchmark of
-[RischIntegrate.jl](https://github.com/jverzani/RischIntegrate.jl) (`test/test_apostol.jl`,
+[RischIntegrate.jl](https://github.com/SymJ-jl/RischIntegrate.jl) (`test/test_apostol.jl`,
 taken there from SymbolicIntegration.jl), in `apostol_problems.jl`.
 
 ```bash

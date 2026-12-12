@@ -1,5 +1,5 @@
 # The Apostol problems: 175 integrands, the completeness benchmark of RischIntegrate.jl
-# (test/test_apostol.jl, https://github.com/jverzani/RischIntegrate.jl, at 790a5d4), which
+# (test/test_apostol.jl, https://github.com/SymJ-jl/RischIntegrate.jl, at 790a5d4), which
 # took them from SymbolicIntegration.jl. Copied as written, in SymJ syntax: each entry is
 # (integrand, variable).
 
