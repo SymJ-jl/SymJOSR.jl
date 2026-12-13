@@ -1294,3 +1294,20 @@ end
     r = S.integrate(f, X; timeout = 120)
     @test r !== nothing && S._verify(r, f)
 end
+
+@testset "sums whose terms' integrals are not elementary: their leftover integrals cancel" begin
+    X = S.X
+    @syms a b c
+    # 6.2.1 #71: by parts, x/cosh^(3/2) leaves -Int[x sqrt(cosh)], which the other term
+    # cancels; 4.1.13 #5-like, the derivative of -sin(q)/x: Int[cos(q)/x] cancels likewise
+    q = a + b * X + c * X^2
+    for f in (X / cosh(X)^(3 // 2) + X * sqrt(cosh(X)),
+              sin(q) / X^2 - b * cos(q) / X - 2c * cos(q))
+        r = S.integrate(f, X; timeout = 120)
+        @test r !== nothing && S._verify(r, f)
+    end
+    # a term alone still has no antiderivative from the rules
+    @test S.integrate(X * sqrt(cosh(X)), X; timeout = 60) === nothing
+    # a rule called outside an integration leaves the shared default state alone
+    @test S._NO_CALL.cand === nothing && isempty(S._NO_CALL.partial)
+end
