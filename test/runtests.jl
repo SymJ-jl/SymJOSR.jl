@@ -1311,3 +1311,17 @@ end
     # a rule called outside an integration leaves the shared default state alone
     @test S._NO_CALL.cand === nothing && isempty(S._NO_CALL.partial)
 end
+
+@testset "leftover integrals: csch (trig of i x), coefficients that are zero" begin
+    X = S.X
+    # 6.6.1 #13: csch(x) = i csc(ix); x/csch^(3/2) reaches Int(x/sqrt(sin(ix))) by parts in
+    # 4 steps, sqrt(csch) x in 3, and the coefficients cancel only once shown to be zero
+    f = X / csch(X)^(3 // 2) + X * sqrt(csch(X)) / 3
+    r = S.integrate(f, X; timeout = 120)
+    @test r !== nothing && S._verify(r, f)
+    # _zero_ints: an integral with a zero coefficient goes, one with another stays
+    I1 = S._inert_int(X / sqrt(sin(im * X)))
+    y = im * csc(im * X)
+    @test isequal(S._zero_ints(X + I1 * (sqrt(y) / 3 - im * csc(im * X) / (3 * sqrt(y)))), X)
+    @test S._zero_ints(X + I1 * sqrt(y)) === nothing
+end
