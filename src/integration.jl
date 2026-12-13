@@ -194,7 +194,16 @@ function _mkrule(file, r)
             return nothing
         end
         v isa Sym || v isa Number || return nothing
-        v isa Sym && _has_int(v) && return nothing      # a sub-integral left: likewise
+        if v isa Sym && _has_int(v)                # a sub-integral left: likewise, unless
+            st = _state()                          # the partial results cancel it
+            st === _NO_CALL && return nothing      # (a rule called outside integrate)
+            w = _fill_partials(v, st)
+            if w === nothing
+                st.cand === nothing && (st.cand = v)
+                return nothing
+            end
+            v = w
+        end
         # no answer computed past the deadline: a SymJ computation it stopped may have
         # been taken (in a predicate's catch) as a weaker or different answer
         _check_deadline()
@@ -315,9 +324,11 @@ mutable struct CallState
     cycle_low::Int
     coeffs::Dict{Tuple{Sym,Sym},Union{Nothing,Vector{Sym}}}   # _coeffs, remembered
     block_left::Float64             # seconds left for trial integrals (Block, 4.7.5 #72)
+    partial::Dict{Sym,Sym}          # failed integrands' partial results (see _fill_partials)
+    cand::Union{Nothing,Sym}        # the current _int's first partial result
 end
 CallState(rules, trace, deadline) = CallState(rules, trace, deadline, 0, Sym[], Sym[], Set{Sym}(), Dict{Sym,Sym}(), typemax(Int),
-    Dict{Tuple{Sym,Sym},Union{Nothing,Vector{Sym}}}(), BLOCK_TIME[])
+    Dict{Tuple{Sym,Sym},Union{Nothing,Vector{Sym}}}(), BLOCK_TIME[], Dict{Sym,Sym}(), nothing)
 const _NO_CALL = CallState(nothing, nothing, Inf)
 const _CALL = Base.ScopedValues.ScopedValue{CallState}(_NO_CALL)
 _state() = _CALL[]
@@ -331,6 +342,37 @@ end
 
 # an unevaluated integral
 _inert_int(u) = apply_function(:Int, Sym[u, X])
+
+# The integrals in a sum whose terms have no elementary antiderivative can cancel: RUBI
+# integrates such terms by parts, for instance, keeps what it can't integrate as an inert
+# integral, and Mathematica's Plus cancels the two with opposite signs (6.2.1 #71:
+# x/cosh(x)^(3/2) + x sqrt(cosh(x))). Here an integrand no rule integrates is still Int(u),
+# with the first rule result that left an integral in it (RUBI's choice) kept as its
+# partial result. A rule result with integrals left in it has them replaced by their
+# partial results, a few rounds; it is taken only if no integral is left.
+function _int_nodes!(out, e::Sym)
+    if e.kind == SymJ.FN && e.name === :Int
+        push!(out, e)
+    else
+        foreach(a -> _int_nodes!(out, a), e.args)
+        foreach(a -> _int_nodes!(out, a), e.exps)
+    end
+    out
+end
+function _fill_partials(v::Sym, st)
+    isempty(st.partial) && return nothing
+    for _ in 1:4
+        ps = Pair{Sym,Sym}[]
+        for n in _int_nodes!(Sym[], v)
+            p = get(st.partial, n.args[1], nothing)
+            p === nothing || push!(ps, n => p)
+        end
+        isempty(ps) && return nothing
+        v = _s(subs(v, ps...))
+        _has_int(v) || return v
+    end
+    nothing
+end
 
 struct TimedOut <: Exception end
 # Deprecated: a deadline for every integration in the session, before integrate had its
@@ -501,6 +543,9 @@ function _int(u::Sym, depth::Int)
     deact = nothing                                # FunctionOfTrigOfLinearQ[u, x], when needed
     tf = nothing                                   # _transcendental(u), when needed
     nf = nothing                                   # _nfactors(u)
+    cand0 = st.cand
+    st.cand = nothing
+    local cand
     try
         if _dependent_linear(u)                    # 1.4.1 #74/#75 first: see _DEPENDENT_LINEAR
             for r in _dependent_linear_rules(R)
@@ -544,6 +589,8 @@ function _int(u::Sym, depth::Int)
     catch err
         (err isa GiveUp && !err.limit && !isequal(v, u) && isequal(_s(err.integrand), u)) || rethrow()
     finally
+        cand = st.cand
+        st.cand = cand0
         st.depth = old
         pop!(st.stack)
         pop!(st.keys)
@@ -552,6 +599,7 @@ function _int(u::Sym, depth::Int)
     end
     # no rule integrates u: remembered for the rest of this integration, unless a cycle
     # back to an integrand above u (one being integrated when u was reached) cut a branch
+    cand === nothing || (st.partial[u] = _s(cand))
     if isequal(v, u)
         sub >= pos && push!(st.failed, u)
         return _inert_int(u)
