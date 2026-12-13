@@ -408,8 +408,9 @@ end
 # Of RUBI's rules (IntegrationUtilityFunctions.m), in its order: the constant factor out;
 # F[v]^m (c G[w])^n alone -> H[v]^-m (c G[w])^n; a factor in the function of a power of
 # a sum kept; u F[v]^n w -> G[v]^-n FixInertTrigFunction[u w] with w a power of a sum
-# in H. (Left out: the rules for tan and cot with sums of sin and cos and for
-# a sin v + b cos v.)
+# in H; u tan[v]^m (a + b sin[w])^n -> sin[v]^m/cos[v]^m FixInertTrigFunction[u (a + b
+# sin[w])^n] (and cot, cos); cot[v]^m (a + b (c sin[w])^p)^n alone -> tan[v]^-m (...)^n
+# (and tan with cos).
 const _FIX_INERT_PAIRS = [(:csc, :sin, :sin), (:sec, :cos, :cos), (:cot, :tan, :tan), (:tan, :cot, :cot),
     (:cos, :sec, :sec), (:sin, :csc, :csc), (:sec, :sin, :cos), (:csc, :cos, :sin), (:cos, :tan, :sec),
     (:sin, :cot, :csc), (:sin, :sec, :csc), (:cos, :csc, :sec), (:cot, :sin, :tan), (:tan, :cos, :cot),
@@ -436,6 +437,17 @@ function _power_of_trig_sum(w::Sym, F::Symbol, x::Sym)
     end
     true
 end
+# w = (a + b (c F[v])^p)^n with a, b, c, n, p free of x (one term in x); with lin, also
+# a nonzero and p = 1 (RUBI's (a_ + b_. F[w_])^n_.)
+function _trig_sum1(w::Sym, F::Symbol, x::Sym; lin = false)
+    base, n = w.kind == SymJ.POW ? (w.args[1], w.args[2]) : (w, SymJ.ONE)
+    (base.kind == SymJ.ADD && !has(n, x)) || return false
+    ts = _terms(base); xs = [t for t in ts if has(t, x)]
+    length(xs) == 1 || return false
+    tp = _trig_power(FUNCS["NonfreeFactors"](xs[1], x))
+    (tp !== nothing && tp[1] === F && !has(tp[3], x)) || return false
+    !lin || (length(ts) > 1 && isone(tp[3]))
+end
 function _fix_inert_trig(u::Sym, x::Sym)
     u.kind == SymJ.MUL || return u
     c = FUNCS["FreeFactors"](u, x)
@@ -445,6 +457,23 @@ function _fix_inert_trig(u::Sym, x::Sym)
         for (F, G, H) in _FIX_INERT_PAIRS, (i, j) in ((1, 2), (2, 1))
             ti = _trig_power(fs[i]); tj = _trig_power(FUNCS["NonfreeFactors"](fs[j], x))
             (ti !== nothing && ti[1] === F && _isinteger(ti[3]) && tj !== nothing && tj[1] === G) || continue
+            return apply_function(H, Sym[ti[2]])^(-ti[3]) * fs[j]
+        end
+    end
+    if length(fs) >= 3      # u tan[v]^m (a + b sin[w])^n, u not 1
+        for (k, f) in enumerate(fs)
+            tp = _trig_power(f)
+            (tp !== nothing && tp[1] in (:tan, :cot) && _isinteger(tp[3])) || continue
+            any(j -> j != k && (_trig_sum1(fs[j], :sin, x; lin = true) || _trig_sum1(fs[j], :cos, x; lin = true)),
+                eachindex(fs)) || continue
+            s, c = sin(tp[2])^tp[3], cos(tp[2])^tp[3]
+            rest = prod(fs[i] for i in eachindex(fs) if i != k; init = SymJ.ONE)
+            return (tp[1] === :tan ? s / c : c / s) * _fix_inert_trig(rest, x)
+        end
+    elseif length(fs) == 2  # cot[v]^m (a + b (c sin[w])^p)^n, tan[v]^m (... cos ...)^n
+        for (F, G, H) in ((:cot, :sin, :tan), (:tan, :cos, :cot)), (i, j) in ((1, 2), (2, 1))
+            ti = _trig_power(fs[i])
+            (ti !== nothing && ti[1] === F && _isinteger(ti[3]) && _trig_sum1(fs[j], G, x)) || continue
             return apply_function(H, Sym[ti[2]])^(-ti[3]) * fs[j]
         end
     end
