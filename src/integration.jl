@@ -343,6 +343,35 @@ end
 # an unevaluated integral
 _inert_int(u) = apply_function(:Int, Sym[u, X])
 
+# SymJ writes (c x)^r with |r| > 1 not integer as c^k x^k (c x)^(r - k) ((e x)^(5/2) is
+# e^2 x^2 sqrt(e x)), where Mathematica keeps the power, and RUBI's rules match it whole:
+# 7.1.2's Int[(d x)^m (a + b asinh(c x))^n] by parts (7.1.5 #237) matches nothing. When
+# no rule integrates u, each such factor (c x)^s (c free of x, s not an integer) is taken
+# out as RUBI's 9.1 #14 does, (c x)^s/x^s Int[u x^s/(c x)^s] ((c x)^s/x^s is constant), so
+# that the rules see x^r (with d = 1). The answer, or nothing.
+function _frac_power_int(u::Sym, depth::Int)
+    u.kind == SymJ.MUL || return nothing
+    K = one(Sym)
+    v = u
+    for (f, s) in zip(u.args, u.exps)
+        (f.kind == SymJ.MUL && _isrational(s) && !isinteger(_rat(s))) || continue
+        c = FUNCS["FreeFactors"](f, X)
+        (isequal(_s(f / c), X)) || continue        # f = c x
+        K *= f^s / X^s
+        v = v * X^s / f^s
+    end
+    isone(K) && return nothing
+    v = _s(v)
+    w = try
+        _int(v, depth + 1)
+    catch err
+        (err isa GiveUp && !err.limit) || err isa Cycle || rethrow()
+        return nothing
+    end
+    _has_int(w) && return nothing
+    _s(K * w)
+end
+
 # The integrals in a sum whose terms have no elementary antiderivative can cancel: RUBI
 # integrates such terms by parts, for instance, keeps what it can't integrate as an inert
 # integral, and Mathematica's Plus cancels the two with opposite signs (6.2.1 #71:
@@ -617,6 +646,10 @@ function _int(u::Sym, depth::Int)
     # no rule integrates u: remembered for the rest of this integration, unless a cycle
     # back to an integrand above u (one being integrated when u was reached) cut a branch
     cand === nothing || (st.partial[u] = _s(cand))
+    if isequal(v, u) && (w = _frac_power_int(u, depth)) !== nothing
+        st.trace === nothing && (st.done[u] = w)
+        return w
+    end
     if isequal(v, u)
         sub >= pos && push!(st.failed, u)
         return _inert_int(u)
