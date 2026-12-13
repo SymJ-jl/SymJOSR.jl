@@ -349,7 +349,8 @@ _inert_int(u) = apply_function(:Int, Sym[u, X])
 # x/cosh(x)^(3/2) + x sqrt(cosh(x))). Here an integrand no rule integrates is still Int(u),
 # with the first rule result that left an integral in it (RUBI's choice) kept as its
 # partial result. A rule result with integrals left in it has them replaced by their
-# partial results, a few rounds; it is taken only if no integral is left.
+# partial results, up to 8 rounds; it is taken only if no integral is left, or if those
+# left have zero coefficients (_zero_ints).
 function _int_nodes!(out, e::Sym)
     if e.kind == SymJ.FN && e.name === :Int
         push!(out, e)
@@ -361,17 +362,33 @@ function _int_nodes!(out, e::Sym)
 end
 function _fill_partials(v::Sym, st)
     isempty(st.partial) && return nothing
-    for _ in 1:4
+    for _ in 1:8
         ps = Pair{Sym,Sym}[]
         for n in _int_nodes!(Sym[], v)
             p = get(st.partial, n.args[1], nothing)
             p === nothing || push!(ps, n => p)
         end
-        isempty(ps) && return nothing
+        isempty(ps) && return _zero_ints(v)
         v = _s(subs(v, ps...))
         _has_int(v) || return v
     end
     nothing
+end
+
+# v without its integrals when each one's coefficient is zero: canonical forms need not
+# show it (6.6.1 #13 leaves (1/3) sqrt(i csc(ix)) - (i/3) csc(ix)/sqrt(i csc(ix)) times
+# Int(x/sqrt(sin(ix))); SymJ keeps i csc and sqrt(i csc) apart). v is linear in them.
+function _zero_ints(v::Sym)
+    ns = unique(_int_nodes!(Sym[], v))
+    ts = [_fresh("I") for _ in ns]
+    w = _s(subs(v, (n => t for (n, t) in zip(ns, ts))...))
+    _has_int(w) && return nothing                  # an integral inside another function
+    for t in ts
+        c = _s(diff(w, t))
+        SymJ.has(c, t) && return nothing           # not linear in it
+        _eq(c, 0) || return nothing
+    end
+    _s(subs(w, (t => 0 for t in ts)...))
 end
 
 struct TimedOut <: Exception end
@@ -605,6 +622,13 @@ function _int(u::Sym, depth::Int)
         return _inert_int(u)
     end
     w = _int(v, depth + 1)
+    # left with an integral: u's own partial result (a rule's) is kept and Int(u) given, so
+    # that it is the one filled in (6.6.1 #13: x/(csc(ix) sqrt(i csc(ix))) is reduced by a
+    # rule to x/csc(ix)^(3/2) and then by parts; v, with sin(ix) for 1/csc(ix), by none);
+    # with none, v's result is u's
+    if _has_int(w)
+        haskey(st.partial, u) ? (w = _inert_int(u)) : (st.partial[u] = w)
+    end
     if v in st.failed
         sub >= pos && push!(st.failed, u)
     elseif st.trace === nothing && !_has_int(w)
