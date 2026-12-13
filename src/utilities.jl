@@ -102,7 +102,49 @@ end
 function _simplify_integrand1(u)
     v = cancel(u)
     w = leafcount(v) <= leafcount(u) ? v : u
+    w = _perfect_power_bases(w)
     _has_sin_cos(w) ? _trig_ratios(w) : w
+end
+# Mathematica's Simplify (the start of RUBI's SimplifyIntegrand) factors a polynomial
+# that is a power of a linear one: (d^3 + 3 d^2 e x + 3 d e^2 x^2 + e^3 x^3)^m is
+# ((d + e x)^3)^m, whose power of a power 9.3 #38 takes apart (2.1 #26); cancel does
+# not. A base of a power with an exponent that is not an integer is factored when it is
+# lc (x + c/(n lc))^n, of degree n >= 2 with leading and next coefficients lc and c
+function _perfect_power_bases(u::Sym, x::Sym = X)
+    bs = Sym[]
+    _pp_bases!(bs, u, x)
+    isempty(bs) && return u
+    ps = Pair{Sym,Sym}[]
+    for b in unique(bs)
+        f = _perfect_power(b, x)
+        f === nothing || push!(ps, b => f)
+    end
+    isempty(ps) ? u : _s(subs(u, ps...))
+end
+function _pp_bases!(out, e::Sym, x::Sym)
+    if e.kind == SymJ.MUL
+        for (b, k) in zip(e.args, e.exps)
+            b.kind == SymJ.ADD && !_isinteger(k) && push!(out, b)
+        end
+    elseif e.kind == SymJ.POW
+        b = e.args[1]
+        b.kind == SymJ.ADD && !_isinteger(e.args[2]) && push!(out, b)
+    end
+    for a in e.args
+        a isa Sym && _pp_bases!(out, a, x)
+    end
+    out
+end
+function _perfect_power(b::Sym, x::Sym)
+    (has(b, x) && leafcount(b) <= 80 && FUNCS["PolynomialQ"](b, x)) || return nothing
+    n = FUNCS["Expon"](b, x)
+    n isa Integer || (_isinteger(n) ? (n = Int(_rat(n))) : return nothing)
+    2 <= n <= 12 || return nothing
+    lc = FUNCS["Coefficient"](b, x, Sym(n)); c = FUNCS["Coefficient"](b, x, Sym(n - 1))
+    iszero(expand(b - lc * (x + c / (n * lc))^n)) || return nothing
+    f = try SymJ.with_time_limit(() -> factor(b), 1.0) catch err
+        (err isa SymJ.TimeLimitExceeded || err isa ErrorException) || rethrow(); return nothing end
+    leafcount(f) < leafcount(b) ? f : nothing
 end
 # Trig functions of v + k π/2 as functions of v, when v is the argument of another trig
 # function of u and they are not in a sum: DeactivateTrig writes cos(x) as sin(x + π/2),

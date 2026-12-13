@@ -1352,3 +1352,18 @@ end
     # not a power of c x, or an integer power: nothing to take out
     @test S._frac_power_int(S._s(X^2 * sqrt(e + X)), 0) === nothing
 end
+
+@testset "SimplifyIntegrand: a polynomial that is a power of a linear one is factored" begin
+    X = S.X
+    @syms a b c d e m F
+    # 2.1 #26: F^(c (a + b x))/Expand[(d + e x)^3]^m, by 9.3 #10, 9.3 #38 and 2.1's Gamma rule
+    p = expand((d + e * X)^3)
+    @test isequal(S._perfect_power_bases(S._s(p^m)), ((d + e * X)^3)^m)
+    f = F^(c * (a + b * X)) / p^m
+    r = S.integrate(f, X; timeout = 60)
+    @test r !== nothing && S._verify(r, f)
+    # not a perfect power, or an integer exponent: left alone
+    @test isequal(S._perfect_power_bases(S._s(sqrt(1 + 2X + 2X^2))), S._s(sqrt(1 + 2X + 2X^2)))
+    @test isequal(S._perfect_power_bases(S._s((1 + 2X + X^2)^3)), S._s((1 + 2X + X^2)^3))
+    @test S._perfect_power(S._s(4 + 4X + X^2), X) !== nothing
+end
