@@ -1325,3 +1325,18 @@ end
     @test isequal(S._zero_ints(X + I1 * (sqrt(y) / 3 - im * csc(im * X) / (3 * sqrt(y)))), X)
     @test S._zero_ints(X + I1 * sqrt(y)) === nothing
 end
+
+@testset "(c x)^r split by SymJ (e^2 x^2 sqrt(e x)): taken out as RUBI's 9.1 #14 does" begin
+    X = S.X
+    @syms a b d e
+    # 7.1.5 #237's integrand after 7.1.6 #2's substitution: 7.1.2's (d x)^m (a + b asinh(c x))^n
+    # by parts needs (e x)^(5/2) whole; SymJ writes e^2 x^2 sqrt(e x)
+    for f in ((e * X)^(5 // 2) * (a + b * asinh(X))^2, (e * X)^(-7 // 2) * (a + b * asinh(X))^2,
+              S.read_osr(Any["Multiply", Any["ExpIntegralE", Any["Multiply", 5, Any["Power", 2, -1]], Any["Multiply", "b", "x"]],
+                             Any["Power", Any["Power", Any["Multiply", "d", "x"], Any["Multiply", 5, Any["Power", 2, -1]]], -1]]))  # 8.3 #60
+        r = S.integrate(f, X; timeout = 120)
+        @test r !== nothing && S._verify(r, f)
+    end
+    # not a power of c x, or an integer power: nothing to take out
+    @test S._frac_power_int(S._s(X^2 * sqrt(e + X)), 0) === nothing
+end
