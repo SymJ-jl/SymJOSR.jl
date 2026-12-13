@@ -899,6 +899,18 @@ end
     @test S._power_of_trig_sum(sqrt(a + b * sin(X)), :sin, X)
     @test S._power_of_trig_sum(A + B * sin(X) + C * sin(X)^2, :sin, X)
     @test !S._power_of_trig_sum(sin(X), :sin, X)
+    # cot^m beside a sum in sin alone is tan^-m, tan^m beside one in cos cot^-m
+    # (4.1.1.3 #97: cot^2 (a + a sin)^(3/2) for 4.1.1.3 #11's (a + b sin)^m/tan^2)
+    F(u) = S._fix_inert_trig(S._s(u), X)
+    @test isequal(F(cot(X)^2 * (a + a * sin(X))^(3//2)), tan(X)^-2 * (a + a * sin(X))^(3//2))
+    @test isequal(F(tan(X)^3 * (a + b * cos(X)^2)^(1//3)), cot(X)^-3 * (a + b * cos(X)^2)^(1//3))
+    # with another factor: tan^m as sin^m/cos^m (a linear sum, a nonzero)
+    @test isequal(F(X * tan(X)^2 * (a + b * sin(X))^3), sin(X)^2 / cos(X)^2 * X * (a + b * sin(X))^3)
+    @test isequal(F(X * tan(X)^2 * (b * sin(X))^3), X * tan(X)^2 * (b * sin(X))^3)
+    for u in (cot(X)^2 * (a + a * sin(X))^(3//2), cot(X)^2 * (a + a * sin(X))^(5//2))  # 4.1.1.3 #97, #101
+        r = S.integrate(u, X; timeout = 60)
+        @test r !== nothing && S._verify(r, u)
+    end
     u = sqrt(a + a * cos(X)) * sec(X)
     r = S.integrate(u, X; timeout = 60)
     @test r !== nothing && S._verify(r, u)
