@@ -256,6 +256,13 @@ end
     @test S._fderiv_parts(diff(f(X), X, 3)) == (3, f)
     @test S._fderiv_parts(f(X)) === nothing && S._fderiv_parts(diff(sin(X), X)) === nothing
     @test S._derived_bindings(Dict{Symbol,Any}(Symbol("∂n∂f") => diff(f(X), X, 2), :f => g)) === nothing
+    # a ∂ slot in a pattern, found by a walk (not by printing the pattern)
+    @test S._has_partial(Expr(:call, :+, :(~a), Expr(:call, Symbol("~"), Symbol("∂n∂f"))))
+    @test !S._has_partial(:(~a + ~b * x^2))
+    @test S._has_partial(QuoteNode(Symbol("∂f")))
+    @test S._has_partial("∂f")
+    @test !S._has_partial(Expr(:call, :+, 2, 3.5, sin))
+    @test S._has_partial(SymJ.Sym(Symbol("∂f")))
     # the check: a wrong answer stays wrong with f concrete
     @test !S._verify(f(X)^2, fp * f(X))
     @test S._verify(f(X)^2 / 2, fp * f(X))
