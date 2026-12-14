@@ -667,10 +667,66 @@ function _trig_to_exp(u)
     SymJ._rw_parts(_trig_to_exp, u)
 end
 FUNCS["TrigToExp"] = u -> _trig_to_exp(_s(u))
+# RUBI's ExpandTrigToExp[u, v, x] is ExpandIntegrand of SimplifyIntegrand[u w] for each
+# term w of TrigToExp[v]. Mathematica's simplification writes a power of a sum of
+# exponentials as an exponential times a power of a polynomial in one exponential,
+# (e^(ix) - e^(-ix))^-4 = e^(4ix) (e^(2ix) - 1)^-4, and Mathematica's Expand leaves
+# denominators as they are (SymJ.expand_numer; expand multiplies them out), so 5.6.2 #41's
+# e^x csc(x)^3 cot(x) gives 8 e^((1+3i)x)/(e^(2ix) - 1)^4 + 8 e^((1+5i)x)/(e^(2ix) - 1)^4,
+# which 2.3's rules take, and not the same over e^(8ix) - 4e^(6ix) + ... + 1
 FUNCS["ExpandTrigToExp"] = function (args...)
-    u, v = length(args) == 2 ? (SymJ.ONE, _s(args[1])) : (_s(args[1]), _s(args[2]))
-    expand(u * _trig_to_exp(v))
+    u, v, x = length(args) == 2 ? (SymJ.ONE, _s(args[1]), _s(args[2])) : (_s(args[1]), _s(args[2]), _s(args[3]))
+    w = _trig_to_exp(v)
+    sum((SymJ.expand_numer(_exp_sum_powers(u * t, x)) for t in _terms(w)); init = SymJ.ZERO)
 end
+# u with each power of a sum of exponentials e^(k_j x) (k_j rational multiples of one k)
+# written e^(m k x) times a power of a polynomial in e^(k x) (m the least multiple, k
+# with a positive coefficient where PosQ decides)
+function _exp_sum_powers(u::Sym, x::Sym)
+    u = _s(u)
+    u.kind == SymJ.MUL || u.kind == SymJ.POW || return u
+    fs = u.kind == SymJ.MUL ? collect(zip(u.args, u.exps)) : [(u.args[1], u.args[2])]
+    changed = false
+    out = Sym[]
+    for (b, e) in fs
+        r = (b.kind == SymJ.ADD && _isinteger(e)) ? _exp_poly(b, x) : nothing
+        if r === nothing
+            push!(out, b^e)
+        else
+            changed = true
+            push!(out, SymJ.exp(r[1] * e) * r[2]^e)
+        end
+    end
+    changed || return u
+    _s((u.kind == SymJ.MUL ? Sym(u.num) : SymJ.ONE) * prod(out))
+end
+# b = e^m p, p a sum of c_j e^(n_j k x) with integers n_j >= 0 (one of them 0): (m, p)
+function _exp_poly(b::Sym, x::Sym)
+    ts = _terms(b)
+    cs = Sym[]                                  # the coefficient of x in each exponent
+    for t in ts
+        has(t, x) || (push!(cs, SymJ.ZERO); continue)
+        ks = [w for (f, w) in _pow_factors(t) if f === SymJ.E && has(w, x)]
+        (length(ks) == 1 && FUNCS["LinearQ"](ks[1], x)) || return nothing
+        any(f -> f !== SymJ.E && has(f, x), first.(_pow_factors(t))) && return nothing
+        push!(cs, FUNCS["Coefficient"](ks[1], x, SymJ.ONE))
+    end
+    nz = [c for c in cs if !iszero(c)]
+    length(nz) >= 1 || return nothing
+    k = nz[1]
+    rs = [_s(c / k) for c in cs]
+    all(_isrational, rs) || return nothing
+    q = reduce(lcm, (denominator(_rat(r)) for r in rs); init = 1)
+    k = k / q
+    ns = [Int(_rat(r) * q) for r in rs]
+    FUNCS["PosQ"](k) || (k = -k; ns = -ns)
+    lo = minimum(ns)
+    (lo < 0 && maximum(ns) > lo) || return nothing    # already a polynomial in e^(k x)
+    p = sum((_s(t * SymJ.exp(-lo * k * x)) for t in ts); init = SymJ.ZERO)
+    (lo * k * x, _s(p))
+end
+_pow_factors(t::Sym) = t.kind == SymJ.MUL ? collect(zip(t.args, t.exps)) :
+    t.kind == SymJ.POW ? [(t.args[1], t.args[2])] : [(t, SymJ.ONE)]
 
 # ---- functions of exponentials: FunctionOfExponentialQ, FunctionOfExponential,
 # FunctionOfExponentialFunction (after IntegrationUtilityFunctions.m). u is a function
