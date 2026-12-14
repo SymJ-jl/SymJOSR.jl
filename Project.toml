@@ -18,7 +18,7 @@ SymJ = "73a6d648-42a5-483e-b8b5-fc71c1696ef5"
 Tar = "a4e569a6-e804-4fa4-b0f3-eef7a1d5b13e"
 
 [sources]
-SymJ = {rev = "main", url = "https://github.com/jverzani/SymJ.jl"}
+SymJ = {rev = "main", url = "https://github.com/SymJ-jl/SymJ.jl"}
 
 [compat]
 CodecZlib = "0.7"
