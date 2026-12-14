@@ -5,5 +5,5 @@ SymJ = "73a6d648-42a5-483e-b8b5-fc71c1696ef5"
 SymJOSR = "e79e1aeb-f1e6-4c79-b7b9-f0872eb2a392"
 
 [sources]
-SymJ = {rev = "main", url = "https://github.com/jverzani/SymJ.jl"}
+SymJ = {rev = "main", url = "https://github.com/SymJ-jl/SymJ.jl"}
 SymJOSR = {path = "../.."}
