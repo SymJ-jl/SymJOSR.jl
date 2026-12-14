@@ -1367,3 +1367,19 @@ end
     @test isequal(S._perfect_power_bases(S._s((1 + 2X + X^2)^3)), S._s((1 + 2X + X^2)^3))
     @test S._perfect_power(S._s(4 + 4X + X^2), X) !== nothing
 end
+
+@testset "ExpandTrigToExp: powers of sums of exponentials as RUBI's (Mathematica's Expand)" begin
+    X = S.X
+    @syms a
+    E3 = S.FUNCS["ExpandTrigToExp"](exp(X), csc(X)^3 * cot(X), X)
+    # (e^(ix) - e^(-ix))^-4 is e^(4ix) (e^(2ix) - 1)^-4, and the denominator is kept
+    @test S._eq(E3, 8 * exp((1 + 3im) * X) / (exp(2im * X) - 1)^4 + 8 * exp((1 + 5im) * X) / (exp(2im * X) - 1)^4)
+    @test length(S._terms(E3)) == 2 &&
+          all(t -> isequal(SymJ.numer_denom(t)[2], S._s((exp(2im * X) - 1)^4)), S._terms(E3))
+    # no sum in a denominator: as before
+    @test isequal(S.FUNCS["ExpandTrigToExp"](exp(X), sinh(X)^2, X), S._s(exp(3X) / 4 - exp(X) / 2 + exp(-X) / 4))
+    # 5.6.2 #41: e^acsc(a x) x^2, by 5.5.2 #18 to e^x csc(x)^3 cot(x)
+    f = exp(acsc(a * X)) * X^2
+    r = S.integrate(f, X; timeout = 120)
+    @test r !== nothing && S._verify(r, f)
+end
