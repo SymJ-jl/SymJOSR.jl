@@ -1406,3 +1406,20 @@ end
     @test S._apart_kernel(S._s(1 / (log(X) + sin(X)))) === nothing
     @test S._apart_kernel(S._s(X * log(X)^2)) === nothing
 end
+
+@testset "cycle key: a sum's content taken out after cancelling its coefficients" begin
+    X = S.X
+    @syms a b B C
+    # 1.4.1 #2 then 1.1.1.7 #11 come back to (a + b x)^2 times this, times a constant
+    w = S._s((B * a * b - C * a^2) / a + C * b * X)
+    w7 = S._s(7 * (B * a * b - C * a^2) / a + 7 * C * b * X)
+    @test isequal(S._cycle_key(S._s((a + b * X)^2 * w7)), S._cycle_key(S._s((a + b * X)^2 * w)))
+    @test S._eq(S._primitive_sum(w7), w)
+    F = "1-algebraic/1.1-binomial/1.1.1-linear/1.1.1.7-P(x)-(a+b-x)^m-(c+d-x)^n-(e+f-x)^p-(g+h-x)^q.json"
+    for id in (16, 21)
+        t = only(filter(t -> t["id"] == id, S.JSON.parsefile(joinpath(S.rules_dir(), "tests", F))["tests"]))
+        u = S.read_osr(t["expression"])
+        r = S.integrate(u, X; timeout = 120)
+        @test r !== nothing && S._verify(r, u)
+    end
+end
