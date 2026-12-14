@@ -150,6 +150,15 @@ function _head_slots!(out, n)
     out
 end
 
+# whether a pattern names a ∂ slot (derivatives.jl), by a walk over it: printing the
+# pattern to look overflowed the stack of a WebAssembly build on deep patterns
+_has_partial(e::Symbol) = occursin('∂', String(e))
+_has_partial(e::AbstractString) = occursin('∂', e)
+_has_partial(e::Expr) = any(_has_partial, e.args)
+_has_partial(e::QuoteNode) = _has_partial(e.value)
+_has_partial(e::Union{Number,Function}) = false
+_has_partial(e) = occursin('∂', string(e))
+
 function _mkrule(file, r)
     p = r["pattern"]
     (isapp(p) && head(p) == "Int" && length(p) == 3) || throw(OSRError("pattern is not Int[u, x]"))
@@ -161,7 +170,7 @@ function _mkrule(file, r)
     aliases = [Symbol(k) => Symbol(v) for (k, v) in _slot_aliases(p[2], cons)]
     pe = pat(isempty(aliases) ? p[2] : _rename_slots(p[2], Dict(string(k) => string(v) for (k, v) in aliases)))
     holder = Ref{OSRRule}()
-    derived = occursin("∂", string(pe))         # Derivative[n_][f_][x_] slots
+    derived = _has_partial(pe)                  # Derivative[n_][f_][x_] slots
     dups = _repeated_bases(p[2])
     rhs = function (d)
         _check_deadline()                          # once per candidate match
