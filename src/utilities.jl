@@ -336,7 +336,54 @@ function _expand_integrand(u::Sym)
     v = _apart_kernel(u)
     v === nothing || return v
     v = _apart_power(u)
+    v === nothing || return v
+    v = _expand_exp_linear_powers(u)
     v === nothing ? expand(u) : v
+end
+# RUBI's ExpandIntegrand[u_.*(a_+b_.*F_^v_)^m_.*(c_+d_.*F_^v_)^n_, x] (FreeQ[{F, a, b,
+# c, d}, x], IntegersQ[m, n], n < 0): (a + b t)^m (c + d t)^n in partial fractions in t,
+# then t = F^v, each term times u. 4.7.7 #12 gives Int[ExpandIntegrand[F^(c (a + b x)) (1
+# + E)^n/(1 - E)^n, x]] (E = e^(2i(d + e x))) for F^(c (a + b x)) cot(d + e x)^n, and the
+# terms F^(c (a + b x))/(1 - E)^k each have their rule (4.7.6 #24); expanded, the powers
+# of E merge with F^(c (a + b x)) and the denominator is multiplied out. u with each such
+# factor's terms, or nothing.
+function _expand_exp_linear_powers(u::Sym)
+    u.kind == SymJ.MUL || return nothing
+    K = nothing
+    lin = Tuple{Sym,Sym}[]                       # the factors (a + b F^v, m)
+    rest = Sym(u.num)
+    neg = false
+    for (f, m) in zip(u.args, u.exps)
+        k = f.kind == SymJ.ADD && _isinteger(m) ? _exp_linear_kernel(f) : nothing
+        if k === nothing || (K !== nothing && !isequal(k, K))
+            rest *= f^m
+            continue
+        end
+        K = k
+        push!(lin, (f, m))
+        _rat(m) < 0 && (neg = true)
+    end
+    (neg && length(lin) <= 2) || return nothing
+    T = _fresh(1)
+    w = prod(subs(f, K => T)^m for (f, m) in lin)
+    v = try apart(w, T) catch; return nothing end
+    v.kind == SymJ.ADD || return nothing
+    sum(rest * subs(t, T => K) for t in _terms(v))
+end
+# f = a + b F^v (a, b free of x, F^v a power with x only in its exponent, F free of x):
+# F^v, else nothing
+function _exp_linear_kernel(f::Sym)
+    ts = _terms(f)
+    length(ts) == 2 || return nothing
+    k = nothing
+    for t in ts
+        _free(t, X) && continue
+        k === nothing || return nothing
+        r = FUNCS["NonfreeFactors"](t, X)
+        (r.kind == SymJ.POW && _free(r.args[1], X) && has(r.args[2], X)) || return nothing
+        k = r
+    end
+    k
 end
 # RUBI's SmartApart is Mathematica's Apart[u] with no variable given, for which a trig
 # function is a variable: sin(x)^2/(b + a sin(x))^2 is 1/a^2 - 2b/(a^2 (b + a sin(x))) +
