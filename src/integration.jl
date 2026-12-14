@@ -348,9 +348,13 @@ _inert_int(u) = apply_function(:Int, Sym[u, X])
 # 7.1.2's Int[(d x)^m (a + b asinh(c x))^n] by parts (7.1.5 #237) matches nothing. When
 # no rule integrates u, each such factor (c x)^s (c free of x, s not an integer) is taken
 # out as RUBI's 9.1 #14 does, (c x)^s/x^s Int[u x^s/(c x)^s] ((c x)^s/x^s is constant), so
-# that the rules see x^r (with d = 1). The answer, or nothing.
+# that the rules see x^r (with d = 1). Otherwise a power (c x^q)^(j/k) inside u, as in a
+# sum (1.1.3.2 #2974: b/(c x^3)^(3/2) is b/(c x^3 sqrt(c x^3)), which 1.1.3.2 #110's
+# (a + b (c x^q)^n)^p does not match), is c^(j/k) x^(q j/k) T^j with T = (c x^q)^(1/k)/
+# (c^(1/k) x^(q/k)) constant, the substitution #110 makes: u is integrated with T a new
+# symbol, which is then put back. The answer, or nothing.
 function _frac_power_int(u::Sym, depth::Int)
-    u.kind == SymJ.MUL || return nothing
+    u.kind == SymJ.MUL || return _frac_power_inside(u, depth)
     K = one(Sym)
     v = u
     for (f, s) in zip(u.args, u.exps)
@@ -360,16 +364,49 @@ function _frac_power_int(u::Sym, depth::Int)
         K *= f^s / X^s
         v = v * X^s / f^s
     end
-    isone(K) && return nothing
-    v = _s(v)
+    isone(K) && return _frac_power_inside(u, depth)
+    w = _int_or_nothing(_s(v), depth)
+    w === nothing ? nothing : _s(K * w)
+end
+function _int_or_nothing(v::Sym, depth::Int)
     w = try
         _int(v, depth + 1)
     catch err
         (err isa GiveUp && !err.limit) || err isa Cycle || rethrow()
         return nothing
     end
-    _has_int(w) && return nothing
-    _s(K * w)
+    _has_int(w) ? nothing : w
+end
+# (f, c, q, k): f = c x^q (c free of x and not 1, q free of x) the base of a power of u
+# with exponent j/k not an integer, the first found
+function _frac_power_base(e::Sym)
+    ps = e.kind == SymJ.MUL ? zip(e.args, e.exps) : e.kind == SymJ.POW ? ((e.args[1], e.args[2]),) : ()
+    for (f, s) in ps
+        (f.kind == SymJ.MUL && _isrational(s) && !isinteger(_rat(s))) || continue
+        c = FUNCS["FreeFactors"](f, X)
+        r = _s(f / c)
+        q = isequal(r, X) ? SymJ.ONE : (r.kind == SymJ.POW && isequal(r.args[1], X) && !has(r.args[2], X)) ? r.args[2] : nothing
+        (q === nothing || isone(c)) && continue
+        return (f, c, q, denominator(_rat(s)))
+    end
+    for a in e.args
+        a isa Sym || continue
+        t = _frac_power_base(a)
+        t === nothing || return t
+    end
+    nothing
+end
+function _frac_power_inside(u::Sym, depth::Int)
+    t = _frac_power_base(u)
+    t === nothing && return nothing
+    f, c, q, k = t
+    g = f^(1 // k)                                 # (c x^q)^(1/k)
+    T = _fresh("T")
+    v = _s(subs(u, g => c^(1 // k) * X^(q / k) * T))
+    t2 = _frac_power_base(v)
+    (isequal(v, u) || !has(v, T) || (t2 !== nothing && isequal(t2[1], f))) && return nothing
+    w = _int_or_nothing(v, depth)
+    w === nothing ? nothing : _s(subs(w, T => g / (c^(1 // k) * X^(q / k))))
 end
 
 # The integrals in a sum whose terms have no elementary antiderivative can cancel: RUBI
