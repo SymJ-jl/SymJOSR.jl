@@ -345,13 +345,20 @@ end
 # For a rational function of one trig function with it in the denominator. i is a symbol
 # for apart, which does not factor over the Gaussian rationals: x^2/(a x + i b)^2, from
 # sinh^2/(b + a sinh)^2, stayed whole (the partial fractions hold for any value of it).
+# A logarithm is a variable for Apart too, and x outside the kernel a parameter: Bronstein
+# #13's (2 log(x)^2 - log(x) - x^2)/(log(x)^3 - x^2 log(x)) is 1/log(x) + (x - 1)/(2x
+# (log(x) - x)) + (x + 1)/(2x (log(x) + x)), li(x) and two logarithms.
 const _IOTA = SymJ.Sym(:ι)
+const _XPAR = SymJ.Sym(:χ)
 function _apart_kernel(u::Sym)
-    ks = unique(_trig_kernels!(Sym[], u))
+    ks = unique(_apart_kernels!(Sym[], u))
     length(ks) == 1 || return nothing
     w = subs(u, only(ks) => _KERNEL)
-    has(w, X) && return nothing
-    w = subs(w, _KERNEL => X)
+    xpar = has(w, X)
+    # (with x a parameter, a sum is not taken apart: its terms are already fractions,
+    # and putting them together over one denominator first took 0.7 s in 3.3 #197)
+    xpar && u.kind == SymJ.ADD && return nothing
+    w = subs(xpar ? subs(w, X => _XPAR) : w, _KERNEL => X)
     (_is_rational_in_x(w) && has(SymJ.numer_denom(w)[2], X)) || return nothing
     cx = _has_imaginary(w)
     cx && (w = subs(w, Sym(im) => _IOTA))
@@ -359,7 +366,19 @@ function _apart_kernel(u::Sym)
     v.kind == SymJ.ADD || return nothing
     cx && (v = subs(v, _IOTA => Sym(im)))
     v.kind == SymJ.ADD || return nothing
-    subs(v, X => only(ks))
+    v = subs(v, X => only(ks))
+    xpar ? subs(v, _XPAR => X) : v
+end
+# the trig functions and logarithms of u with x in them
+function _apart_kernels!(out, u)
+    u isa Sym || return out
+    if u.kind == SymJ.FN && (u.name in _TRIG || u.name === :log) && has(u, X)
+        push!(out, u)
+    else
+        foreach(a -> _apart_kernels!(out, a), u.args)
+        foreach(a -> _apart_kernels!(out, a), u.exps)
+    end
+    out
 end
 # RUBI's SmartApart is Mathematica's Apart[u] with no variable given, for which x^n, n a
 # symbol, is a variable: 1/((a + c x^(2n)) (d + e x^n)) is e^2/((c d^2 + a e^2) (d +

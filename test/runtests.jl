@@ -1375,3 +1375,18 @@ end
     @test isequal(S._perfect_power_bases(S._s((1 + 2X + X^2)^3)), S._s((1 + 2X + X^2)^3))
     @test S._perfect_power(S._s(4 + 4X + X^2), X) !== nothing
 end
+
+@testset "SmartApart: a logarithm as the variable, x outside it a parameter" begin
+    X = S.X
+    L = log(X)
+    # Bronstein #13: partial fractions in log(x), x a parameter
+    u = S._s((2L^2 - L - X^2) / (L^3 - X^2 * L))
+    v = S._apart_kernel(u)
+    @test v !== nothing && length(S._terms(v)) == 3 && S._eq(v, u)
+    @test any(t -> isequal(t, S._s(1 / L)), S._terms(v))
+    r = S.integrate(u, X; timeout = 120)
+    @test r !== nothing && S._verify(r, u)
+    # two kernels, or no kernel in a denominator: nothing
+    @test S._apart_kernel(S._s(1 / (log(X) + sin(X)))) === nothing
+    @test S._apart_kernel(S._s(X * log(X)^2)) === nothing
+end
