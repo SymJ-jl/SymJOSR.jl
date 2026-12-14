@@ -48,10 +48,11 @@ include("precompile.jl")
 
 # SymJ.integrate without SymJIntegrate: SymJOSR's antiderivatives; definite integrals,
 # integration over ℝ (log|u|, pieces) and the rest are SymJ's. (SymJIntegrate registers
-# its own, with a higher priority. An older SymJ has no integrators.)
+# its own, with a higher priority; SymJ's RischIntegrate extension, a lower one. An older
+# SymJ has no integrators.)
 function _register_integrator()
     isdefined(SymJ, :register_integrator!) || return
-    SymJ.register_integrator!(SymJ.Integrator(; name = :symjosr, priority = 1, antiderivative = _symj_antiderivative))
+    SymJ.register_integrator!(SymJ.Integrator(; name = :symjosr, priority = 2, antiderivative = _symj_antiderivative))
 end
 function _symj_antiderivative(f::Sym, x::Sym; timeout::Real = 30.0, kw...)
     F = integrate(f, x; timeout)
