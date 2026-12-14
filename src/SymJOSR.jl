@@ -46,6 +46,22 @@ include("integration.jl")
 include("testsuite.jl")
 include("precompile.jl")
 
-__init__() = _register_functions()
+# SymJ.integrate without SymJIntegrate: SymJOSR's antiderivatives; definite integrals,
+# integration over ℝ (log|u|, pieces) and the rest are SymJ's. (SymJIntegrate registers
+# its own, with a higher priority. An older SymJ has no integrators.)
+function _register_integrator()
+    isdefined(SymJ, :register_integrator!) || return
+    SymJ.register_integrator!(SymJ.Integrator(; name = :symjosr, priority = 1, antiderivative = _symj_antiderivative))
+end
+function _symj_antiderivative(f::Sym, x::Sym; timeout::Real = 30.0, kw...)
+    F = integrate(f, x; timeout)
+    F === nothing && throw(ArgumentError("integrate: no antiderivative found for $f in $x"))
+    F
+end
+
+function __init__()
+    _register_functions()
+    _register_integrator()
+end
 
 end
