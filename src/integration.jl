@@ -539,17 +539,34 @@ function _gcd_ok(c::Sym)
     k == SymJ.ADD && return all(_gcd_ok, c.args) && all(x -> _isrational(Sym(x)), c.coefs) && _isrational(Sym(c.num))
     false
 end
+# A coefficient that is not a polynomial, (a b B - a^2 C)/a, is cancelled first: 1.1.1.7
+# #16 went (a + b x) Q -> (a + b x)^2 (b B - a C + b C x) (1.4.1 #2) -> (a + b x) 7 d f h Q
+# (1.1.1.7 #11) -> ..., the content d f h growing each round, and with the /a no key
+# took it out.
 function _primitive_sum(u::Sym)
     ts = _terms(u)
     cs = Sym[FUNCS["FreeFactors"](t, X) for t in ts]
-    all(_gcd_ok, cs) || return u
+    changed = false
+    for (i, c) in enumerate(cs)
+        _gcd_ok(c) && continue
+        c = try
+            cancel(c)
+        catch err
+            err isa InterruptException && rethrow()
+            return u
+        end
+        _gcd_ok(c) || return u
+        cs[i] = c
+        changed = true
+    end
     g = try
         reduce(gcd, cs)
     catch err
         err isa InterruptException && rethrow()
         return u
     end
-    (isone(g) || iszero(g) || has(g, X)) && return u
+    (iszero(g) || has(g, X)) && return u
+    isone(g) && !changed && return u
     sum((FUNCS["NonfreeFactors"](t, X) * cancel(c / g) for (t, c) in zip(ts, cs)); init = SymJ.ZERO)
 end
 
