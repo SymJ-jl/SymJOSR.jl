@@ -1423,3 +1423,19 @@ end
         @test r !== nothing && S._verify(r, u)
     end
 end
+
+@testset "ExpandIntegrand: u (a + b F^v)^m (c + d F^v)^n in partial fractions in F^v, as RUBI's" begin
+    X = S.X
+    @syms a b c d e
+    E2 = exp(2im * (d + e * X))
+    u = exp(c * (a + b * X))
+    # 4.7.7 #12's integrand for 4.7.6 #24: -u - 6u/(E - 1) - 12u/(E - 1)^2 - 8u/(E - 1)^3
+    w = S._s(u * (1 + E2)^3 / (1 - E2)^3)
+    v = S._expand_exp_linear_powers(w)
+    @test v !== nothing && length(S._terms(v)) == 4 && S._eq(v, w)
+    f = S._s(u * cot(d + e * X)^3)                          # 4.7.6 #24
+    r = S.integrate(f, X; timeout = 120)
+    @test r !== nothing && S._verify(r, f)
+    # no negative power: left to the other cases
+    @test S._expand_exp_linear_powers(S._s(u * (1 + E2)^3)) === nothing
+end
