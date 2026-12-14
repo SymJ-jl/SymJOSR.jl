@@ -1407,3 +1407,51 @@ end
     @test S._rationalize_sqrt_denominator(S._s(1 / (1 + sqrt(1 - X^2)))) === nothing
     @test S._rationalize_sqrt_denominator(S._s(1 / (X + sqrt(1 + X^3)))) === nothing
 end
+
+@testset "SmartApart: a logarithm as the variable, x outside it a parameter" begin
+    X = S.X
+    L = log(X)
+    # Bronstein #13: partial fractions in log(x), x a parameter
+    u = S._s((2L^2 - L - X^2) / (L^3 - X^2 * L))
+    v = S._apart_kernel(u)
+    @test v !== nothing && length(S._terms(v)) == 3 && S._eq(v, u)
+    @test any(t -> isequal(t, S._s(1 / L)), S._terms(v))
+    r = S.integrate(u, X; timeout = 120)
+    @test r !== nothing && S._verify(r, u)
+    # two kernels, or no kernel in a denominator: nothing
+    @test S._apart_kernel(S._s(1 / (log(X) + sin(X)))) === nothing
+    @test S._apart_kernel(S._s(X * log(X)^2)) === nothing
+end
+
+@testset "cycle key: a sum's content taken out after cancelling its coefficients" begin
+    X = S.X
+    @syms a b B C
+    # 1.4.1 #2 then 1.1.1.7 #11 come back to (a + b x)^2 times this, times a constant
+    w = S._s((B * a * b - C * a^2) / a + C * b * X)
+    w7 = S._s(7 * (B * a * b - C * a^2) / a + 7 * C * b * X)
+    @test isequal(S._cycle_key(S._s((a + b * X)^2 * w7)), S._cycle_key(S._s((a + b * X)^2 * w)))
+    @test S._eq(S._primitive_sum(w7), w)
+    F = "1-algebraic/1.1-binomial/1.1.1-linear/1.1.1.7-P(x)-(a+b-x)^m-(c+d-x)^n-(e+f-x)^p-(g+h-x)^q.json"
+    for id in (16, 21)
+        t = only(filter(t -> t["id"] == id, S.JSON.parsefile(joinpath(S.rules_dir(), "tests", F))["tests"]))
+        u = S.read_osr(t["expression"])
+        r = S.integrate(u, X; timeout = 120)
+        @test r !== nothing && S._verify(r, u)
+    end
+end
+
+@testset "ExpandIntegrand: u (a + b F^v)^m (c + d F^v)^n in partial fractions in F^v, as RUBI's" begin
+    X = S.X
+    @syms a b c d e
+    E2 = exp(2im * (d + e * X))
+    u = exp(c * (a + b * X))
+    # 4.7.7 #12's integrand for 4.7.6 #24: -u - 6u/(E - 1) - 12u/(E - 1)^2 - 8u/(E - 1)^3
+    w = S._s(u * (1 + E2)^3 / (1 - E2)^3)
+    v = S._expand_exp_linear_powers(w)
+    @test v !== nothing && length(S._terms(v)) == 4 && S._eq(v, w)
+    f = S._s(u * cot(d + e * X)^3)                          # 4.7.6 #24
+    r = S.integrate(f, X; timeout = 120)
+    @test r !== nothing && S._verify(r, f)
+    # no negative power: left to the other cases
+    @test S._expand_exp_linear_powers(S._s(u * (1 + E2)^3)) === nothing
+end
