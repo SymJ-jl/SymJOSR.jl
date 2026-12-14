@@ -1351,6 +1351,14 @@ end
     end
     # not a power of c x, or an integer power: nothing to take out
     @test S._frac_power_int(S._s(X^2 * sqrt(e + X)), 0) === nothing
+    # inside a sum (1.1.3.2 #2974, #2971): (c x^3)^(∓3/2) is split too, and 1.1.3.2 #110's
+    # substitution is made with (c x^3)^(1/2)/(c^(1/2) x^(3/2)) as a constant
+    @syms c m
+    for f in (sqrt(a + b / (c * X^3)^(3 // 2)) * (d * X)^m, sqrt(a + b * (c * X^3)^(3 // 2)) * (d * X)^m)
+        r = S.integrate(f, X; timeout = 120)
+        @test r !== nothing && S._verify(r, f)
+    end
+    @test S._frac_power_base(S._s(sqrt(a + b * sqrt(e + X)))) === nothing
 end
 
 @testset "SimplifyIntegrand: a polynomial that is a power of a linear one is factored" begin
