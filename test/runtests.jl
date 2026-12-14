@@ -1391,3 +1391,19 @@ end
     r = S.integrate(f, X; timeout = 120)
     @test r !== nothing && S._verify(r, f)
 end
+
+@testset "ExpandIntegrand: 1/(a x^n + b sqrt(c + d x^(2n))) rationalized, as RUBI's" begin
+    X = S.X
+    s = sqrt(X^2 + 1)
+    # Welz #4: each factor of the power, (2x - sqrt(x^2 + 1))^2/(3x^2 - 1)^2
+    u = S._s(1 / (s + 2X)^2)
+    v = S._rationalize_sqrt_denominator(u)
+    @test v !== nothing && S._eq(v, u) && !SymJ.has(SymJ.numer_denom(v)[2], s)
+    for f in (u, sqrt(1 - X^2) / (sqrt(1 - X^2) + X))        # Welz #4, Charlwood #26
+        r = S.integrate(f, X; timeout = 120)
+        @test r !== nothing && S._verify(r, f)
+    end
+    # a constant instead of a x^n (RUBI's case needs the power of x), or sqrt(c + d x^3)
+    @test S._rationalize_sqrt_denominator(S._s(1 / (1 + sqrt(1 - X^2)))) === nothing
+    @test S._rationalize_sqrt_denominator(S._s(1 / (X + sqrt(1 + X^3)))) === nothing
+end

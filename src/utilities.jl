@@ -313,6 +313,8 @@ FUNCS["ExpandIntegrand"] = function (as...)
     z.kind == SymJ.ADD ? z : u * w
 end
 function _expand_integrand(u::Sym)
+    v = _rationalize_sqrt_denominator(u)
+    v === nothing || return _expand_integrand(v)
     v = _split_quadratic(u)
     v === nothing || return v
     v = _expand_linear_product(u)
@@ -337,6 +339,51 @@ function _expand_integrand(u::Sym)
     v === nothing || return v
     v = _apart_power(u)
     v === nothing ? expand(u) : v
+end
+# RUBI's ExpandIntegrand[u_./(a_.*x_^n_ + b_.*Sqrt[c_ + d_.*x_^j_]), x] (EqQ[j, 2n]):
+# 1/(a x^n + b sqrt(c + d x^(2n))) = (a x^n - b sqrt(c + d x^(2n)))/(-b^2 c + (a^2 - b^2 d)
+# x^(2n)), and the result expanded again. A negative integer power of such a sum is
+# rationalized factor by factor (Welz #4: 1/(2x + sqrt(x^2 + 1))^2 is (2x - sqrt(x^2 +
+# 1))^2/(3x^2 - 1)^2). u with each such factor rationalized, or nothing.
+function _rationalize_sqrt_denominator(u::Sym)
+    fs = u.kind == SymJ.MUL ? collect(zip(u.args, u.exps)) : u.kind == SymJ.POW ? [(u.args[1], u.args[2])] : return nothing
+    changed = false
+    out = Sym[]
+    for (b, e) in fs
+        r = (b.kind == SymJ.ADD && _isinteger(e) && _rat(e) < 0) ? _sqrt_binomial_inverse(b) : nothing
+        if r === nothing
+            push!(out, b^e)
+        else
+            changed = true
+            push!(out, r^(-e))
+        end
+    end
+    changed || return nothing
+    _s((u.kind == SymJ.MUL ? Sym(u.num) : SymJ.ONE) * prod(out))
+end
+# b = a x^n + β sqrt(c + d x^(2n)) (a, β, c, d, n free of x, c and n nonzero): 1/b
+# rationalized, else nothing
+function _sqrt_binomial_inverse(b::Sym)
+    ts = _terms(b)
+    length(ts) == 2 || return nothing
+    for (t1, t2) in ((ts[1], ts[2]), (ts[2], ts[1]))
+        m = _monomial(t1, X)
+        (m === nothing || iszero(m[2])) && continue
+        a, n = m
+        β = FUNCS["FreeFactors"](t2, X)
+        r = FUNCS["NonfreeFactors"](t2, X)
+        (r.kind == SymJ.POW && isequal(r.args[2], SymJ.ONE / 2)) || continue
+        q = r.args[1]
+        ms = q.kind == SymJ.ADD ? _monomials(q, X) : nothing
+        (ms === nothing || length(ms) != 2) && continue
+        c = get(ms, SymJ.ZERO, nothing)
+        c === nothing && continue
+        js = [k for k in keys(ms) if !iszero(k)]
+        (length(js) == 1 && _eq(js[1], 2n)) || continue
+        d = ms[js[1]]
+        return (a * X^n - β * r) / (-β^2 * c + (a^2 - β^2 * d) * X^(2n))
+    end
+    nothing
 end
 # RUBI's SmartApart is Mathematica's Apart[u] with no variable given, for which a trig
 # function is a variable: sin(x)^2/(b + a sin(x))^2 is 1/a^2 - 2b/(a^2 (b + a sin(x))) +
