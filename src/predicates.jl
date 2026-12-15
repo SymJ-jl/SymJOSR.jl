@@ -267,17 +267,27 @@ function _simplerq(u, v)
 end
 @osrfunc SimplerQ(u, v) = _simplerq(u, v)
 
-# SumSimplerQ[u, v]: u + v is simpler than u. Exact for rationals (as RUBI); for other
-# arguments a structural comparison (approximate).
+# SumSimplerQ[u, v]: u + v is simpler than u, as RUBI's. For rationals, adding v takes u
+# towards zero (or past it: v > 0 and u < -1, or v < 0 and u >= -v). Otherwise each term w of
+# v, rational ones aside when v is a sum, has a term r w in u with r < -1/2 (or r = -1/2 and
+# that term negative): m - 2 is simpler after adding 1, and m is not.
 function _sumsimplerq(u, v)
     u, v = _s(u), _s(v)
     if _isrational(u) && _isrational(v)
         a, b = _rat(u), _rat(v)
-        return b == 0 ? false : b > 0 ? a < -1 : a >= 1
+        return b == 0 ? false : b > 0 ? a < -1 : a >= -b
     end
-    w = expand(u + v)
-    _simplerq(w, expand(u)) && !_simplerq(w, expand(v))
+    ts, ws = _terms(expand(u)), _terms(expand(v))
+    all(w -> (length(ws) > 1 && _isrational(w)) || any(t -> _cancels_term(t, w), ts), ws)
 end
+function _cancels_term(t::Sym, w::Sym)
+    iszero(w) && return false
+    r = _s(t / w)
+    _isrational(r) || return false
+    q = _rat(r)
+    q < -1 // 2 || (q == -1 // 2 && _negative_coefficient(t))
+end
+_negative_coefficient(t::Sym) = _isrational(t) ? _rat(t) < 0 : t.kind == SymJ.MUL && real(t.num) < 0
 @osrfunc SumSimplerQ(u, v) = _sumsimplerq(u, v)
 
 # ---- polynomials in x

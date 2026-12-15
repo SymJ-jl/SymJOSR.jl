@@ -1595,6 +1595,23 @@ end
     end
 end
 
+@testset "SumSimplerQ, as RUBI's" begin
+    X = S.X
+    @syms a b c d e f m n F
+    Q = (u, v) -> S.FUNCS["SumSimplerQ"](S._s(u), S._s(v))
+    @test Q(-2, 1) && !Q(-1, 1) && Q(1, -1) && Q(2, -2) && !Q(1, -2) && !Q(0, -1) && !Q(3, 0)
+    @test Q(m - 1, 1) && Q(m - 2, 1) && Q(m - 5//2, 1) && Q(m - 1, 2) && !Q(m, 1) && !Q(m + 1, 1)
+    @test Q(m + 2, -1) && Q(m + 1, -1) && !Q(m - 1, -1) && !Q(m, 0)
+    @test Q(m - 1//2, 1) && !Q(m + 1//2, -1) && !Q(m - 1//3, 1)       # -1/2 only for a negative term
+    @test Q(-n - 2, n) && Q(m + n, -n) && Q(-2m + 3, m) && !Q(n - 2, n) && !Q(m, n)
+    @test Q(m + n, -n - 1) && !Q(m, -n - 1)                           # v's rational term aside
+    # 4.7.6 #31: by parts, after which the integrals with no antiderivative cancel
+    E = F^(c * (a + b * X))
+    u = f * E * (f * X)^(m - 2) * (e * X * cos(d + e * X) + (m - 1 + b * c * X * log(F)) * sin(d + e * X))
+    r = S.integrate(u, X; timeout = 120)
+    @test r !== nothing && !S._has_int(r) && S._verify(r, u)
+end
+
 @testset "SmartApart: a logarithm as the variable, x outside it a parameter" begin
     X = S.X
     L = log(X)
