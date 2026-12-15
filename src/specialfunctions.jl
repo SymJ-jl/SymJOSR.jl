@@ -33,12 +33,35 @@ function _pfq_value(args...)
     HF.pFq(Tuple(a), Tuple(b), z)
 end
 
-# ∫₀^φ g(sin²θ) dθ, along the segment from 0 to φ (φ may be complex)
-_quad_sin2(g, φ) = (φ = float(φ); φ == 0 ? zero(φ) : φ * first(QuadGK.quadgk(s -> g(sin(s * φ)^2), 0, 1; rtol = 1e-13)))
+# ∫₀^φ g(sin²θ, sqrt(1 - m sin²θ)) dθ. The square root is the principal one, as in the
+# derivatives below: +i sqrt(m sin²θ - 1) where m sin²θ > 1. (SymJ evaluates with complex
+# numbers, and there 1 - m sin²θ can be -c - 0.0im, whose sqrt is -i sqrt(c).)
+_real_if(z) = z isa Complex && iszero(imag(z)) ? real(z) : z
+function _quad_sin2(g, φ, m)
+    φ, m = _real_if(float(φ)), _real_if(float(m))
+    φ == 0 && return zero(φ)
+    φ isa Real && m isa Real && m > 1 && return _quad_sin2_real(g, φ, m)
+    f = s -> (s2 = sin(s * φ)^2; w = 1 - m * s2; g(s2, sqrt(w isa Complex ? w + 0im : w)))
+    φ * first(QuadGK.quadgk(f, 0, 1; rtol = 1e-13))                # along the segment from 0 to φ
+end
+# φ real, m > 1: the root is zero at φ0 = asin(1/sqrt(m)), where 1/root is infinite. By the
+# symmetry about 0 and the period π only [0, π/2] is needed. With θ = φ0 ∓ t² the integrand
+# is bounded, and 1 - m sin²θ = ±m sin(t²) sin(2φ0 ∓ t²) has no cancellation.
+function _quad_sin2_real(g, φ, m)
+    k = round(φ / π)
+    k == 0 || return _quad_sin2_real(g, φ - k * π, m) + 2k * _quad_sin2_real(g, oftype(φ, π) / 2, m)
+    φ < 0 && return -_quad_sin2_real(g, -φ, m)
+    φ0 = asin(1 / sqrt(m))
+    quad(f, a, b) = first(QuadGK.quadgk(f, a, b; rtol = 1e-13))
+    below = t -> 2t * g(sin(φ0 - t^2)^2, sqrt(m * sin(t^2) * sin(2φ0 - t^2)))
+    φ <= φ0 && return quad(below, sqrt(φ0 - φ), sqrt(φ0))
+    above = t -> 2t * g(sin(φ0 + t^2)^2, im * sqrt(m * sin(t^2) * sin(2φ0 + t^2)))
+    quad(below, zero(φ0), sqrt(φ0)) + quad(above, zero(φ0), sqrt(φ - φ0))
+end
 
-_ellF(φ, m) = _quad_sin2(s -> 1 / sqrt(1 - m * s), φ)
-_ellE(φ, m) = _quad_sin2(s -> sqrt(1 - m * s), φ)
-_ellPi(n, φ, m) = _quad_sin2(s -> 1 / ((1 - n * s) * sqrt(1 - m * s)), φ)
+_ellF(φ, m) = _quad_sin2((s, r) -> 1 / r, φ, m)
+_ellE(φ, m) = _quad_sin2((s, r) -> r, φ, m)
+_ellPi(n, φ, m) = _quad_sin2((s, r) -> 1 / ((1 - n * s) * r), φ, m)
 
 _symE(args...) = apply_function(:EllipticE, Sym[args...])
 _symF(args...) = apply_function(:EllipticF, Sym[args...])

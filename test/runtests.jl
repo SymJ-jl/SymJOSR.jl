@@ -218,6 +218,28 @@ end
     @test iszero(simplify(diff(A(:coshint, x), x) - cosh(x) / x))
 end
 
+@testset "elliptic integrals past the branch point, m sin(φ)^2 > 1" begin
+    num(e) = ComplexF64(S._num(S._s(e), true))
+    A(n, as...) = num(SymJ.apply_function(n, Sym[Sym.(as)...]))
+    # E(2) and K(2) = (K(1/2) - i K(1/2))/sqrt(2)
+    @test A(:EllipticE, 2) ≈ 0.5990701173677961 * (1 + im) && A(:EllipticF, SymJ.PI / 2, 2) ≈ 1.8540746773013719 * (1 - im) / sqrt(2)
+    # the values' slopes are the derivatives
+    h = 1e-5
+    for m in (0.5, 1.4, 2.0), p in (0.6, 0.985, 1.8, 2.8, 5.6, -0.985)
+        w = sqrt(complex(1 - m * sin(p)^2))
+        slope(f) = (f(p + h) - f(p - h)) / 2h
+        @test isapprox(slope(q -> A(:EllipticE, q, m)), w; rtol = 1e-6)
+        @test isapprox(slope(q -> A(:EllipticF, q, m)), 1 / w; rtol = 1e-6)
+        @test isapprox(slope(q -> A(:EllipticPi, 0.3, q, m)), 1 / ((1 - 0.3sin(p)^2) * w); rtol = 1e-6)
+    end
+    # so are those of answers that use them
+    for f in ((2 + 3csc(S.X)^2) / sqrt(csc(S.X)), sqrt(sec(S.X)))
+        r = S.integrate(f, S.X; timeout = 60)
+        at(e, z) = num(subs(e, S.X => Sym(z)))
+        @test all(z -> isapprox((at(r, z + h) - at(r, z - h)) / 2h, at(f, z); rtol = 1e-5), (0.4, 1.1, 2.0, 5.6))
+    end
+end
+
 @testset "verify" begin
     X = S.X
     # singular at x = 1, which the points avoid
