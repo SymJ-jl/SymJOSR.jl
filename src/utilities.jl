@@ -833,11 +833,22 @@ function _is_rational_in_x(e::Sym)
 end
 
 # RemoveContent[u, x]: u without its factors free of x (in RUBI, for the argument of a
-# log, where a constant factor only changes the constant of integration)
+# log, where a constant factor only changes the constant of integration). RUBI also changes
+# the sign of a sum whose first term is negative; here only when a polynomial's lowest and
+# highest coefficients both are: -x^2 + sqrt(2) x - 1 (1.1.3.1 #53's, by 1.2.2.3 #64) is
+# negative at every real x, and its log complex. log(x - 1) is left as it is.
 FUNCS["RemoveContent"] = function (u, x)
     u = _s(u)
+    u.kind == SymJ.ADD && return _negative_ends(u) ? expand(-u) : u
     u.kind == SymJ.MUL || return u
     prod((a^e for (a, e) in zip(u.args, u.exps) if has(a, X) || has(e, X)); init = SymJ.ONE)
+end
+function _negative_ends(u::Sym)
+    cs = _coeffs(u, X)
+    (cs === nothing || any(c -> has(c, X), cs)) && return false
+    i = findfirst(!iszero, cs)
+    neg = FUNCS["NegQ"]
+    i !== nothing && i < length(cs) && neg(cs[i]) && neg(cs[end])
 end
 
 # roots and the parts of numbers

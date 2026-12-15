@@ -1513,6 +1513,30 @@ end
     end
 end
 
+@testset "SplitProduct, SumBaseQ: 1/(a + b x^4) and x^2/(a + b x^4) over the reals" begin
+    X = S.X
+    @syms a b c
+    F = S.FUNCS
+    R = S.load_rules()
+    @test !any(s -> occursin("SumBaseQ", s.reason), R.skipped)
+    atom(u) = F["AtomQ"](F["SplitProduct"](S.FuncName("SumBaseQ"), S._s(u)))
+    @test atom(a) && atom(2a * b^2) && atom((a + b)^2)
+    @test !atom(a + b) && !atom(2 * (a + b)) && !atom(a * (a + b)^3)
+    v, w = F["SplitProduct"](S.FuncName("SumBaseQ"), S._s(c * (a + b)))
+    @test S._eq(v, a + b) && S._eq(w, c)
+    # RemoveContent: the sign of a polynomial with both ends negative
+    rc = u -> F["RemoveContent"](S._s(u), X)
+    @test isequal(rc(-X^2 + a * X - 1), S._s(X^2 - a * X + 1)) && isequal(rc(-X^2 - sqrt(a)), S._s(X^2 + sqrt(a)))
+    @test isequal(rc(X - 1), S._s(X - 1)) && isequal(rc(1 - X^2), S._s(1 - X^2)) && isequal(rc(b * (X - 1)), S._s(X - 1))
+    # 1.1.3.1 #53, 1.1.3.2 #89: no hypergeometric function, and real at real x
+    for f in (1 / (X^4 + 1), X^2 / (X^4 + 1), 1 / (2 + 3X^4), 1 / (a + b * X^4), 1 / sqrt(tan(X)))
+        r = S.integrate(f, X; timeout = 120)
+        @test r !== nothing && !occursin("₂F₁", string(r)) && S._verify(r, f)
+    end
+    r = S.integrate(1 / (X^4 + 1), X)
+    @test all(t -> isreal(SymJ.N(subs(r, X => Sym(t)))), (-2, 0, 1 // 2, 3))
+end
+
 @testset "SmartApart: a logarithm as the variable, x outside it a parameter" begin
     X = S.X
     L = log(X)
