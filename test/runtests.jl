@@ -1476,6 +1476,24 @@ end
     end
 end
 
+@testset "ExpandTrig: u times v's partial fractions in one trig function, as RUBI's" begin
+    X = S.X
+    @syms a b e
+    E = S.FUNCS["ExpandTrig"]
+    u, v = sqrt(cos(X)), S._s(sin(X)^2 / (b + a * sin(X))^2)
+    w = E(u, v, X)
+    @test w.kind == SymJ.ADD && length(S._terms(w)) == 3 && S._eq(w, u * v)
+    @test all(t -> SymJ.has(t, u), S._terms(w))
+    @test length(S._terms(E(v, X))) == 3
+    @test S._eq(E(u, (a + b * sin(X))^2, X), u * (a + b * sin(X))^2)   # no denominator: expanded
+    # 4.5.1.3 #245, #246, #244
+    for f in (sqrt(e * sin(X)) / (a + b * sec(X))^2, 1 / ((a + b * sec(X))^2 * sqrt(e * sin(X))),
+              (e * sin(X))^(3 // 2) / (a + b * sec(X))^2)
+        r = S.integrate(f, X; timeout = 120)
+        @test r !== nothing && S._verify(r, f)
+    end
+end
+
 @testset "SmartApart: a logarithm as the variable, x outside it a parameter" begin
     X = S.X
     L = log(X)

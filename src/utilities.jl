@@ -761,8 +761,16 @@ function _expand_trig(w::Sym)
     if length(ks) == 1
         wk = subs(w, only(ks) => _KERNEL)
         if !has(wk, X)
-            v = _split_roots(subs(wk, _KERNEL => X))
+            wx = subs(wk, _KERNEL => X)
+            v = _split_roots(wx)
             v === nothing || return subs(v, X => only(ks))
+            # else partial fractions, as RUBI's SmartApart: sin^2/(b + a sin)^2 is 1/a^2 -
+            # 2b/(a^2 (b + a sin)) + b^2/(a^2 (b + a sin)^2); expanded, the denominator is
+            # multiplied out and no rule takes it (4.5.1.3 #241-#248)
+            if _is_rational_in_x(wx) && has(SymJ.numer_denom(wx)[2], X)
+                v = try apart(wx, X) catch; wx end
+                v.kind == SymJ.ADD && return subs(v, X => only(ks))
+            end
         end
     end
     expand(w)
@@ -782,7 +790,14 @@ function _expand_rational_factors(u::Sym)
     sum(t * w for t in _terms(v); init = SymJ.ZERO)
 end
 FUNCS["ExpandToSum"] = (as...) -> expand(length(as) == 3 ? _s(as[1]) * _s(as[2]) : _s(as[1]))
-FUNCS["ExpandTrig"] = (as...) -> _expand_trig(length(as) == 3 ? _s(as[1]) * _s(as[2]) : _s(as[1]))
+# ExpandTrig[u, v, x]: v expanded alone and u times each term, as RUBI's; when v gives no
+# sum, their product expanded
+FUNCS["ExpandTrig"] = function (as...)
+    length(as) == 3 || return _expand_trig(_s(as[1]))
+    u, v = _s(as[1]), _s(as[2])
+    w = _expand_trig(v)
+    w.kind == SymJ.ADD ? sum(u * t for t in _terms(w); init = SymJ.ZERO) : _expand_trig(u * v)
+end
 
 function _is_rational_in_x(e::Sym)
     k = e.kind
