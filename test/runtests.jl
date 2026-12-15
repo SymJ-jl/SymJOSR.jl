@@ -1457,6 +1457,25 @@ end
     @test r !== nothing && S._verify(r, f)
 end
 
+@testset "SimplifyIntegrand: a square root cleared from a denominator by its conjugate, as Simplify" begin
+    X = S.X
+    s = sqrt(X^2 - X)
+    # u'/u for u = 4s + 4x - 1: (4x - 1)^2 - 16 s^2 = 8x + 1
+    u = S._s(X^4 * (2 * (2X - 1) / s + 4) / (4s + 4X - 1))
+    v = S._rationalize_conjugate(u)
+    @test v !== nothing && S._eq(v, u) && S.leafcount(v) <= S.leafcount(u)
+    @test v !== nothing && !any(f -> f.kind == SymJ.ADD && SymJ.has(f, s), S._factors(SymJ.numer_denom(v)[2]))
+    # not when the degree doesn't drop, (x + 1)^2 - 4(x^2 - x), nor with two square roots
+    @test S._rationalize_conjugate(S._s(1 / (2s + X + 1))) === nothing
+    @test S._rationalize_conjugate(S._s(sqrt(X + 1) / (4s + 4X - 1))) === nothing
+    # 3.5 #101-#104, #106, #107
+    L = log(4 * sqrt(X * (X - 1)) + 4X - 1)
+    for f in (X^3 * L, X^2 * L, X * L, L, L / X^2, L / X^3)
+        r = S.integrate(f, X; timeout = 120)
+        @test r !== nothing && S._verify(r, f)
+    end
+end
+
 @testset "SmartApart: a logarithm as the variable, x outside it a parameter" begin
     X = S.X
     L = log(X)
