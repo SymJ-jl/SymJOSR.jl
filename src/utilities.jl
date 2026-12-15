@@ -385,6 +385,8 @@ FUNCS["ExpandIntegrand"] = function (as...)
     z.kind == SymJ.ADD ? z : u * w
 end
 function _expand_integrand(u::Sym)
+    v = _expand_root_denominator(u)
+    v === nothing || return v
     v = _expand_sum_power(u)
     v === nothing || return v
     v = _rationalize_sqrt_denominator(u)
@@ -469,6 +471,50 @@ function _split_even_binomial(u::Sym)
     q, z = FUNCS["Rt"](-a * c, 2), X^(n ÷ 2)
     v = _s(c / (2q) * rest / (c * z - q) - c / (2q) * rest / (c * z + q))
     v.kind == SymJ.ADD ? v : nothing
+end
+# u = N/b^k (k = 1, 2, ...) with one factor b = A + β sqrt(Q), A and β free of x and A
+# nonzero, Q quadratic in x: N/b^(k-1), b, A, β and Q, or nothing
+function _root_denominator(u::Sym)
+    fs = u.kind == SymJ.MUL ? zip(u.args, u.exps) : u.kind == SymJ.POW ? ((u.args[1], u.args[2]),) : return nothing
+    found = nothing
+    for (b, e) in fs
+        (b.kind == SymJ.ADD && _isinteger(e) && _rat(e) < 0) || continue
+        xs = [t for t in _terms(b) if has(t, X)]
+        length(xs) == 1 || continue
+        β = _s(FUNCS["FreeFactors"](only(xs), X))
+        r = _s(only(xs) / β)
+        (r.kind == SymJ.POW && isequal(r.args[2], SymJ.ONE / 2)) || continue
+        cs = _coeffs(r.args[1], X)
+        (cs !== nothing && length(cs) == 3) || continue
+        found === nothing || return nothing
+        found = (b, _s(b - only(xs)), β, r.args[1])
+    end
+    found === nothing ? nothing : (_s(u * found[1]), found...)
+end
+# x0 when A^2 - β^2 Q = -β^2 d (x - x0)^2, else nothing
+function _double_root(A::Sym, β::Sym, Q::Sym)
+    _, c1, c2 = _coeffs(Q, X)
+    x0 = _s(-c1 / (2c2))
+    _eq(A^2, β^2 * subs(Q, X => x0)) ? x0 : nothing
+end
+# 1/(A + β sqrt(Q)) rationalized, (A - β sqrt(Q))/(A^2 - β^2 Q), in an integrand without
+# transcendental functions (Charlwood #14's and 1.3.2 #649's kind). RUBI's rule for it below
+# needs a power of x in place of A, but its answers to 1.3.2 #673 and Timofeev #287, with
+# sqrt(Q)/x - 1/x in them, come from this step. First the numerator's terms: x/(1 + sqrt(1 -
+# x^2)) has a substitution, and rationalized too it gives log(x) + atanh(sqrt(1 - x^2)),
+# which jumps by πi at 0, where the integrand is regular. Likewise 1/b alone, when A^2 -
+# β^2 Q is a square, is left to _root_denominator_int. The expansion, or nothing.
+function _expand_root_denominator(u::Sym)
+    d = _root_denominator(u)
+    (d === nothing || _transcendental_in_x(u)) && return nothing
+    N, b, A, β, Q = d
+    M = expand(N)
+    M.kind == SymJ.ADD && return _s(sum(t / b for t in _terms(M)))
+    has(N, X) || _double_root(A, β, Q) === nothing || return nothing
+    m = _monomial(N, X)
+    m !== nothing && _isinteger(m[2]) && _rat(m[2]) > 0 && isodd(_rat(m[2])) && iszero(_coeffs(Q, X)[2]) && return nothing
+    de = factor(expand(A^2 - β^2 * Q))
+    iszero(de) ? nothing : _expand_integrand(_s(N * (A - β * sqrt(Q)) / de))
 end
 # RUBI's ExpandIntegrand[u_./(a_.*x_^n_ + b_.*Sqrt[c_ + d_.*x_^j_]), x] (EqQ[j, 2n]):
 # 1/(a x^n + b sqrt(c + d x^(2n))) = (a x^n - b sqrt(c + d x^(2n)))/(-b^2 c + (a^2 - b^2 d)
