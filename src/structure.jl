@@ -1256,7 +1256,13 @@ FUNCS["Apart"] = (u, x = X) -> (u = _s(u); try apart(u, _s(x)) catch err; err is
 # ExpandExpression[u, x], RationalFunctionExpand[u, x]: our ExpandIntegrand[u, x] (which
 # is RUBI's ExpandExpression in part)
 FUNCS["ExpandExpression"] = (u, x) -> _expand_integrand(_s(u))
-FUNCS["RationalFunctionExpand"] = (u, x) -> _expand_integrand(_s(u))
+FUNCS["RationalFunctionExpand"] = function (u, x)
+    u = _s(u)
+    v = _expand_integrand(u)
+    v.kind == SymJ.ADD && return v
+    w = _split_even_binomial(u)
+    w === nothing ? v : w
+end
 
 # Mathematica evaluates an active trig function of a product with the factor I (Sin[I w] =
 # I Sinh[w], Tan[I w] = I Tanh[w], ...); RUBI's inert lower-case ones stay. SymJOSR maps both

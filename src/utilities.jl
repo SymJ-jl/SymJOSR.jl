@@ -437,6 +437,39 @@ function _expand_sum_power(u::Sym)
     v = _s(sum(ws))
     v.kind == SymJ.ADD ? v : nothing
 end
+# RUBI's ExpandIntegrand[u_^m_.*(a_. + c_.*u_^n_)^p_, x] for p = -1, n even, 0 <= m < n and
+# m != n/2, as its RationalFunctionExpand uses it on the rational factors of f(x) x^m/(a +
+# c x^n): with q = Rt[-a c, 2] and z = x^(n/2), 1/(a + c z^2) = c/(2q) (1/(c z - q) -
+# 1/(c z + q)). Partial fractions over the rationals leave x/(x^4 + 1) whole, and no rule
+# takes atanh(x) x/(x^4 + 1); over x^2 ± i each term has one (x tanh(x)^(1/2) and the like,
+# 6.3.1 #16). Only for f transcendental in x: 1/(a + c x^n) itself has better rules. n = 2
+# is _split_quadratic's. The sum, or nothing.
+function _split_even_binomial(u::Sym)
+    _transcendental_in_x(u) || return nothing
+    nu, de = SymJ.numer_denom(u)
+    fs = de.kind == SymJ.MUL ? collect(zip(de.args, de.exps)) : [(de, SymJ.ONE)]
+    hits = [f for (f, e) in fs if f.kind == SymJ.ADD && isone(e) && has(f, X) && _is_rational_in_x(f)]
+    length(hits) == 1 || return nothing
+    cs = _coeffs(only(hits), X)
+    cs === nothing && return nothing
+    n = length(cs) - 1
+    (n >= 4 && iseven(n) && !iszero(cs[1]) && all(iszero, cs[2:n])) || return nothing
+    rest = _s(u * only(hits))
+    # x^m the only other rational factor
+    m = SymJ.ZERO
+    for (f, e) in (rest.kind == SymJ.MUL ? zip(rest.args, rest.exps) : [(rest, SymJ.ONE)])
+        if isequal(f, X) && _isinteger(e)
+            m = e
+        elseif has(f, X) && _is_rational_in_x(f) && _isinteger(e)
+            return nothing
+        end
+    end
+    (0 <= _rat(m) < n && _rat(m) != n // 2) || return nothing
+    a, c = cs[1], cs[n+1]
+    q, z = FUNCS["Rt"](-a * c, 2), X^(n ÷ 2)
+    v = _s(c / (2q) * rest / (c * z - q) - c / (2q) * rest / (c * z + q))
+    v.kind == SymJ.ADD ? v : nothing
+end
 # RUBI's ExpandIntegrand[u_./(a_.*x_^n_ + b_.*Sqrt[c_ + d_.*x_^j_]), x] (EqQ[j, 2n]):
 # 1/(a x^n + b sqrt(c + d x^(2n))) = (a x^n - b sqrt(c + d x^(2n)))/(-b^2 c + (a^2 - b^2 d)
 # x^(2n)), and the result expanded again. A negative integer power of such a sum is

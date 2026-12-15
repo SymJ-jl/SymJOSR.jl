@@ -1574,6 +1574,27 @@ end
     @test all(t -> isreal(SymJ.N(subs(r, X => Sym(t)))), (-2, 0, 1 // 2, 3))
 end
 
+@testset "RationalFunctionExpand: f(x) x^m/(a + c x^n) over Rt[-a c, 2], n even" begin
+    X = S.X
+    @syms a b c d e f
+    E = S.FUNCS["RationalFunctionExpand"]
+    for u in (atanh(X) * X / (X^4 + 1), atan(c * X) * X / (a + b * X^4), atanh(X) / (X^4 + 2), atanh(X) * X^5 / (X^8 + 1))
+        v = E(S._s(u), X)
+        @test v.kind == SymJ.ADD && length(S._terms(v)) == 2 && S._eq(v, u)
+    end
+    sp = u -> S._split_even_binomial(S._s(u))
+    @test sp(X / (X^4 + 1)) === nothing                        # rational
+    @test sp(atanh(X) * X^2 / (X^4 + 1)) === nothing           # m = n/2
+    @test sp(atanh(X) * X / (X^4 + X + 1)) === nothing && sp(atanh(X) / (X^3 + 1)) === nothing
+    @test sp(atanh(X) / (X^2 + 1)) === nothing && sp(atanh(X) / ((X + 2) * (X^4 + 1))) === nothing
+    # 6.3.1 #16, #17, #20 and the like
+    for g in (atanh(X) * X / (X^4 + 1), b^2 * sqrt(b * tanh(f * X + e)) * (d * X + c) * tanh(f * X + e)^2,
+              (d * X + c) / (b * tanh(f * X + e))^(3//2), X * sqrt(tan(X)), X * coth(X)^(3//2))
+        r = S.integrate(g, X; timeout = 120)
+        @test r !== nothing && !S._has_int(r) && S._verify(r, g)
+    end
+end
+
 @testset "SmartApart: a logarithm as the variable, x outside it a parameter" begin
     X = S.X
     L = log(X)
