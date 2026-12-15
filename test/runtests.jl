@@ -1494,6 +1494,25 @@ end
     end
 end
 
+@testset "ExpandIntegrand: a sum kept, its powers multiplied out, as RUBI's" begin
+    X = S.X
+    @syms a b p d e
+    E = S.FUNCS["ExpandIntegrand"]
+    g = (a + b * X^4)^p
+    w = S._s(1 / (1 - X^4) + X^2 / (1 - X^4))          # 1/(1 - x^2), as 1.2.2.3 #55 writes it
+    for (j, n) in ((1, 2), (2, 3), (3, 4))
+        v = E(g, w^j, X)
+        @test v.kind == SymJ.ADD && length(S._terms(v)) == n && S._eq(v, g * w^j)
+    end
+    @test S._expand_sum_power(S._s((1 + X)^2)) === nothing          # a polynomial
+    @test S._expand_sum_power(S._s(1 / (1 - X^2))) === nothing      # not a sum
+    # 4.1.7 #423, #424 and what they reduce to
+    for f in (g / (1 - X^2), g / (d + e * X^2)^2, (a + b * sin(X)^4)^p * sec(X), (a + b * sin(X)^4)^p * sec(X)^3)
+        r = S.integrate(f, X; timeout = 120)
+        @test r !== nothing && S._verify(r, f)
+    end
+end
+
 @testset "SmartApart: a logarithm as the variable, x outside it a parameter" begin
     X = S.X
     L = log(X)

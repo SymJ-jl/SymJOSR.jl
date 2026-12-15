@@ -385,6 +385,8 @@ FUNCS["ExpandIntegrand"] = function (as...)
     z.kind == SymJ.ADD ? z : u * w
 end
 function _expand_integrand(u::Sym)
+    v = _expand_sum_power(u)
+    v === nothing || return v
     v = _rationalize_sqrt_denominator(u)
     v === nothing || return _expand_integrand(v)
     v = _split_quadratic(u)
@@ -415,6 +417,25 @@ function _expand_integrand(u::Sym)
     v === nothing || return v
     v = _expand_exp_linear_powers(u)
     v === nothing ? expand(u) : v
+end
+# RUBI's ExpandIntegrand[u_^p_., x] (SumQ[u], p a positive integer): a sum stays as it is
+# and its power is multiplied out, not put in partial fractions. For (a + c x^4)^p/(d + e
+# x^2)^j 1.2.2.3 #55 passes (d/(d^2 - e^2 x^4) - e x^2/(d^2 - e^2 x^4))^j, each term of
+# which has a rule with (a + c x^4)^p; apart gave terms over x ± sqrt(-d/e), which have
+# none (4.1.7 #423, #424). Only for a sum with x in a denominator (a polynomial is
+# expanded below). The sum, or nothing.
+function _expand_sum_power(u::Sym)
+    b, p = u.kind == SymJ.POW ? (u.args[1], u.args[2]) : (u, SymJ.ONE)
+    (b.kind == SymJ.ADD && _isinteger(p) && 0 < _rat(p) <= 12) || return nothing
+    ts = _terms(b)
+    any(t -> has(SymJ.numer_denom(t)[2], X), ts) || return nothing
+    # term by term: expand would multiply out the denominators' powers too
+    ws = [SymJ.ONE]
+    for _ in 1:Int(_rat(p))
+        ws = _terms(_s(sum(w * t for w in ws for t in ts)))
+    end
+    v = _s(sum(ws))
+    v.kind == SymJ.ADD ? v : nothing
 end
 # RUBI's ExpandIntegrand[u_./(a_.*x_^n_ + b_.*Sqrt[c_ + d_.*x_^j_]), x] (EqQ[j, 2n]):
 # 1/(a x^n + b sqrt(c + d x^(2n))) = (a x^n - b sqrt(c + d x^(2n)))/(-b^2 c + (a^2 - b^2 d)
