@@ -1438,6 +1438,25 @@ end
     end
 end
 
+@testset "ExpandLinearProduct: u in powers of a + b x, as RUBI's" begin
+    X = S.X
+    @syms a b c d e
+    F = exp(e / (d * X + c))
+    v = S.FUNCS["ExpandLinearProduct"](F, (b * X + a)^2, c, d, X)
+    @test v.kind == SymJ.ADD && length(S._terms(v)) == 3 && S._eq(v, (b * X + a)^2 * F)
+    @test all(t -> !SymJ.has(S._s(t / F), b * X + a), S._terms(v))   # (c + d x)^k, not (a + b x)
+    # a = 0 too (_linear_powers leaves it out)
+    w = S.FUNCS["ExpandLinearProduct"](F, X^2 + 1, Sym(0), d, X)
+    @test S._eq(w, (X^2 + 1) * F)
+    # its rules now load
+    R = S.load_rules()
+    @test !any(s -> occursin("ExpandLinearProduct", s.reason), R.skipped)
+    # 2.3 #403
+    f = (b * X + a)^2 * F
+    r = S.integrate(f, X; timeout = 120)
+    @test r !== nothing && S._verify(r, f)
+end
+
 @testset "SmartApart: a logarithm as the variable, x outside it a parameter" begin
     X = S.X
     L = log(X)

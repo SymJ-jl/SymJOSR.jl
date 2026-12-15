@@ -8,7 +8,6 @@
 1.2.1.1-(a+b-x+c-x^2)^p.json #15	unsupported: PerfectSquareQ	(~a + ~(!(b::SymJOSR._isnonzero)) * 𝓍 + ~(!(c::SymJOSR._isnonzero)) * 𝓍 ^ 2) ^ ~p
 1.2.1.1-(a+b-x+c-x^2)^p.json #4	unsupported: PerfectSquareQ	(~(!a) + ~(!(b::SymJOSR._isnonzero)) * 𝓍 + ~(!(c::SymJOSR._isnonzero)) * 𝓍 ^ 2) ^ ~p
 1.2.1.1-(a+b-x+c-x^2)^p.json #16	unsupported: PerfectSquareQ	1 * (~(!a) + ~(!(b::SymJOSR._isnonzero)) * 𝓍 + ~(!(c::SymJOSR._isnonzero)) * 𝓍 ^ 2) ^ -1
-1.2.1.2-(d+e-x)^m-(a+b-x+c-x^2)^p.json #18	unsupported: ExpandLinearProduct	(~(!d) + ~(!(e::SymJOSR._isnonzero)) * 𝓍) ^ ~m * (~a + ~(!(b::SymJOSR._isnonzero)) * 𝓍 + ~(!(c::SymJOSR._isnonzero)) * 𝓍 ^ 2) ^ ~p
 1.4.1-Algebraic-function-simplification.json #68	unsupported: MatchQ pattern: OSRError: pattern: unsupported head Expon	~(!(u::SymJOSR._isnonzero)) * ~Px
 1.4.1-Algebraic-function-simplification.json #86	unsupported: MonomialQ, u	(~Px) ^ ~(!p) * ~(!(Fx::SymJOSR._isnonzero))
 1.4.1-Algebraic-function-simplification.json #87	unsupported: u	(~(!(a::SymJOSR._isnonzero)) * 𝓍 ^ ~(!r) + ~(!(b::SymJOSR._isnonzero)) * 𝓍 ^ ~(!s)) ^ ~(!p) * ~(!(Fx::SymJOSR._isnonzero))
@@ -39,7 +38,6 @@
 2.3-Miscellaneous-exponentials.json #5	unsupported: NormalizePowerOfLinear, PowerOfLinearQ	~w * (~u) ^ ~(!m) * (~F) ^ (~(!(c::SymJOSR._isnonzero)) * ~v)
 2.3-Miscellaneous-exponentials.json #107	unsupported: NormalizePowerOfLinear, PowerOfLinearQ	~w * (~u) ^ ~(!m) * (~F) ^ (~(!(c::SymJOSR._isnonzero)) * ~v)
 2.3-Miscellaneous-exponentials.json #93	unsupported: FunctionExpand	(~(!e) + ~(!(f::SymJOSR._isnonzero)) * 𝓍) ^ ~(!m) * (~F) ^ (~(!a) + ~(!(b::SymJOSR._isnonzero)) * (~(!c) + ~(!(d::SymJOSR._isnonzero)) * 𝓍) ^ ~n)
-2.3-Miscellaneous-exponentials.json #29	unsupported: ExpandLinearProduct	~u * (~F) ^ (~(!a) + ~(!(b::SymJOSR._isnonzero)) * (~(!c) + ~(!(d::SymJOSR._isnonzero)) * 𝓍) ^ ~n)
 2.3-Miscellaneous-exponentials.json #30	unsupported: NormalizePowerOfLinear, PowerOfLinearMatchQ, PowerOfLinearQ	~(!(u::SymJOSR._isnonzero)) * (~F) ^ (~(!a) + ~(!(b::SymJOSR._isnonzero)) * ~v)
 2.3-Miscellaneous-exponentials.json #104	unsupported: Exponent	~(!(u::SymJOSR._isnonzero)) * (~F) ^ ~v * (~G) ^ ~w
 2.3-Miscellaneous-exponentials.json #106	unsupported: Exponent	(~F) ^ ~u * (~v) ^ ~(!n) * ~w
