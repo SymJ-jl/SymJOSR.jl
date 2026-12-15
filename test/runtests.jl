@@ -939,6 +939,21 @@ end
     @test isequal(U(sqrt(a + b * csc(X)^2)), sqrt(a + b * sec(X + P)^2))
     @test isequal(U(cos(X) * sqrt(a + b * csc(X)^2)), sin(X + P) * sqrt(a + b * sec(X + P)^2))
     @test isequal(U(sqrt(a + b * sec(X)^2)), sqrt(a + b * sec(X)^2))
+    # but (d csc)^m (a + b csc^2) is left and (d sec)^m (a + b sec^2) is in csc (4.5.4.1)
+    @syms d
+    for (c, m) in ((Sym(1), Sym(-1//2)), (d, Sym(3//2)), (Sym(1), Sym(2)))
+        u = (c * csc(X))^m * (a + b * csc(X)^2)
+        @test isequal(U(u), u)
+        @test isequal(U((c * sec(X))^m * (a + b * sec(X)^2)), (c * csc(X + P))^m * (a + b * csc(X + P)^2))
+    end
+    @test isequal(U(csc(X) * (a + b * csc(X)^2)^2), -sec(X + P) * (a + b * sec(X + P)^2)^2)
+    # F' = f on (0, π/2), where these are real (the shifted forms had the wrong sign there)
+    for u in ((2 + 3csc(X)^2) / sqrt(csc(X)), cos(X)^(3//2) * (1 + sec(X))^2,
+              (1 + csc(X)) * (2 + csc(X) + csc(X)^2) / sqrt(csc(X)))
+        r = S.integrate(u, X; timeout = 60)
+        @test r !== nothing && !occursin("π)", string(r))
+        @test r !== nothing && S._verify(r, u)
+    end
     # these were unevaluated before
     for u in (csc(X)^2 / (a + b * sec(X)), sin(X)^2 / (a + b * cos(X)), sqrt(a + b * csc(X)^2))
         r = S.integrate(u, X; timeout = 60)

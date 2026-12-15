@@ -390,7 +390,34 @@ function _unify_powers(u, x)
     ps = _sum_trig_powers!(Set{Tuple{Symbol,Bool}}(), u, x)
     (length(ps) == 1 && only(ps)[2]) || return nothing
     length(unique(_trig_args!(Sym[], u))) == 1 || return nothing
-    only(ps)[1] in (:cos, :cot, :csc) ? _shift_trig(u, x, _SHIFT_UP) : u
+    F = only(ps)[1]
+    # (d csc)^m (a + b csc^2) is left, (d sec)^m (a + b sec^2) is in csc: 4.5.4.1 has the
+    # rules, in csc. (RUBI excepts n = 2, p = 1 from the shift of csc to sec. With it the
+    # sign of -sec[v + π/2] stays under d's root, and the answer is off by the root's sign.)
+    F in (:csc, :sec) && _trig_power_by_square(u, x, F) && return F === :csc ? u : _shift_cos(u, x)
+    F in (:cos, :cot, :csc) ? _shift_trig(u, x, _SHIFT_UP) : u
+end
+# u = c (d F[v])^m (a + b F[v]^2), with a, b, c, d, m free of x (SymJ may split the power,
+# (d F[v])^(3/2) = d F[v] sqrt(d F[v]), so any product of powers of F[v] and d F[v] will do)
+function _trig_power_by_square(u, x, F)
+    u.kind == SymJ.MUL || return false
+    powers = squares = 0
+    for (a, e) in zip(u.args, u.exps)
+        has(e, x) && return false
+        has(a, x) || continue
+        if a.kind == SymJ.ADD
+            ts = [t for t in _terms(a) if has(t, x)]
+            (isone(e) && length(ts) == 1) || return false
+            tp = _trig_power(FUNCS["NonfreeFactors"](only(ts), x))
+            (tp !== nothing && tp[1] === F && isequal(tp[3], Sym(2))) || return false
+            squares += 1
+        else
+            tp = _trig_power(FUNCS["NonfreeFactors"](a, x))
+            (tp !== nothing && tp[1] === F && !has(tp[3], x)) || return false
+            powers += 1
+        end
+    end
+    powers > 0 && squares == 1
 end
 function _unify_mixed(u, x, ns)
     length(unique(_trig_args!(Sym[], u))) == 1 || return u          # one argument
