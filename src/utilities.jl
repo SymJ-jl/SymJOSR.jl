@@ -304,6 +304,7 @@ FUNCS["ExpandIntegrand"] = function (as...)
     # (a + b x^4)^p, is done faster by other rules (1.2.2.3 #181)
     if w.kind != SymJ.ADD && _transcendental_in_x(u)
         w2 = _split_roots(v)
+        w2 === nothing && (w2 = _split_trinomial(v))
         w2 === nothing || (w = w2)
     end
     w.kind == SymJ.ADD && has(u, X) && return sum(u * t for t in _terms(w); init = SymJ.ZERO)
@@ -332,6 +333,8 @@ function _expand_integrand(u::Sym)
     # x]] times NonrationalFunctionFactors[u, x]): sin(x)/(x^3 + x^2) is sin(x)/x^2 -
     # sin(x)/x + sin(x)/(x + 1), each a rule's integrand
     v = _expand_exp_linear(u)
+    v === nothing || return v
+    v = _expand_algebraic_trinomial(u)
     v === nothing || return v
     v = _expand_rational_factors(u)
     v === nothing || return v
@@ -602,6 +605,70 @@ function _split_roots(v::Sym)
     w = subs(w, (R[i] => rs[i] for i in 1:n)...)
     w.kind == SymJ.ADD || return nothing
     sum(t / (c0 * b^j) for t in _terms(w); init = SymJ.ZERO)
+end
+
+# RUBI's ExpandIntegrand[(a_.+b_.*u_^n_.+c_.*u_^n2_.)^p_, x] and ExpandIntegrand[u_^m_.*
+# (a_.+b_.*u_^n_.+c_.*u_^n2_.)^p_, x] (n2 = 2n, p a negative integer, 0 ≤ m < 2n and not
+# m = n with p = -1, b^2 - 4 a c nonzero), for u = x and n ≥ 2 (n = 1 is _split_roots'
+# quadratic): with q = Rt(b^2 - 4 a c, 2), a + b x^n + c x^(2n) = (b - q + 2c x^n)(b + q +
+# 2c x^n)/(4c), and x^m over the product in partial fractions, q kept a symbol while they
+# are found. 1/(x^4 - 2x^2 + 2) is over x^2 - 1 ∓ i (Bondarenko #13, #14, #30). v's terms,
+# or nothing.
+function _split_trinomial(v::Sym)
+    _is_rational_in_x(v) || return nothing
+    nu, de = SymJ.numer_denom(v)
+    fs = de.kind == SymJ.MUL ? collect(zip(de.args, de.exps)) :
+         de.kind == SymJ.POW ? [(de.args[1], de.args[2])] : [(de, SymJ.ONE)]
+    c0 = de.kind == SymJ.MUL ? Sym(de.num) : SymJ.ONE
+    B, j = nothing, 0
+    for (f, e) in fs
+        has(f, X) || (c0 *= f^e; continue)
+        (B === nothing && _isinteger(e) && _rat(e) > 0) || return nothing
+        B, j = f, Int(_rat(e))
+    end
+    B === nothing && return nothing
+    mn = _monomial(nu, X)                                    # numerator k x^m
+    mn === nothing && return nothing
+    k, m = mn
+    (_isinteger(m) && _rat(m) >= 0) || return nothing
+    m = Int(_rat(m))
+    cs = _coeffs(B, X)
+    (cs === nothing || any(c -> has(c, X), cs)) && return nothing
+    N = length(cs) - 1
+    (iseven(N) && N >= 4) || return nothing
+    n = N ÷ 2
+    all(i -> i in (0, n, N) || iszero(cs[i+1]), 0:N) || return nothing
+    a, b, c = cs[1], cs[n+1], cs[N+1]
+    (iszero(a) || iszero(b)) && return nothing               # a binomial: _split_roots
+    disc = expand(b^2 - 4a * c)
+    iszero(disc) && return nothing
+    (m < 2n && !(m == n && j == 1)) || return nothing
+    ρ = _ROOTSYMS[1]
+    w = try apart(X^m / ((b - ρ + 2c * X^n)^j * (b + ρ + 2c * X^n)^j), X) catch; return nothing end
+    w.kind == SymJ.ADD || return nothing
+    q = FUNCS["Rt"](disc, 2)
+    s = k * (4c)^j / c0
+    sum(s * subs(t, ρ => q) for t in _terms(w); init = SymJ.ZERO)
+end
+# RUBI's ExpandIntegrand[u_.*v_^p_, x] (p not an integer: ExpandIntegrand[v^p, u, x],
+# each term of u's expansion times v^p), when u's expansion is _split_trinomial's:
+# sqrt(x^2 + x - 1) x/(x^4 - 2x^2 + 2) is a sum over x^2 - 1 ∓ i (Bondarenko #14). u
+# with the factors other than the non-integer powers so split, else nothing.
+function _expand_algebraic_trinomial(u::Sym)
+    u.kind == SymJ.MUL || return nothing
+    r, w = Sym(u.num), SymJ.ONE
+    for (f, e) in zip(u.args, u.exps)
+        if has(f, X) && !_isinteger(e)
+            has(e, X) && return nothing
+            w *= f^e
+        else
+            r *= f^e
+        end
+    end
+    (isone(w) || !_is_rational_in_x(r)) && return nothing
+    v = _split_trinomial(r)
+    v === nothing && return nothing
+    sum(t * w for t in _terms(v); init = SymJ.ZERO)
 end
 
 # ExpandTrig[u, x], ExpandTrig[u, v, x]: RUBI's is ExpandIntegrand with the trig function
