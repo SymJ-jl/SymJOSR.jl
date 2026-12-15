@@ -1415,6 +1415,29 @@ end
     @test S._rationalize_sqrt_denominator(S._s(1 / (X + sqrt(1 + X^3)))) === nothing
 end
 
+@testset "ExpandIntegrand: x^m/(a + b x^n + c x^(2n)) over Rt(b^2 - 4ac, 2), as RUBI's" begin
+    X = S.X
+    Q = X^4 - 2X^2 + 2
+    for f in (X / Q, 1 / Q, X^3 / Q, 1 / Q^2)
+        v = S._split_trinomial(S._s(f))
+        @test v !== nothing && length(S._terms(v)) >= 2 && S._eq(v, f)
+    end
+    @test S._split_trinomial(S._s(X^2 / Q)) === nothing        # m = n, p = -1: not this case
+    @test S._split_trinomial(S._s(1 / (X^4 + 1))) === nothing  # a binomial
+    @test S._split_trinomial(S._s(X^4 / Q)) === nothing        # m ≥ 2n
+    # with a square root (ExpandIntegrand[u v^p]): the square root times each term
+    s = sqrt(X^2 + X - 1)
+    u = S._s(X * s / Q)
+    v = S.FUNCS["ExpandIntegrand"](u, X)
+    @test v.kind == SymJ.ADD && length(S._terms(v)) == 2 && S._eq(v, u)
+    # Bondarenko #13, #14, #30 (after x = t^2 - 1)
+    for f in (sqrt(X + sqrt(X + 1)) / (sqrt(X + 1) * (X^2 + 1)), sqrt(X + sqrt(X + 1)) / (X^2 + 1),
+              log(X + sqrt(X + 1)) / (X^2 + 1))
+        r = S.integrate(f, X; timeout = 120)
+        @test r !== nothing && S._verify(r, f)
+    end
+end
+
 @testset "SmartApart: a logarithm as the variable, x outside it a parameter" begin
     X = S.X
     L = log(X)
