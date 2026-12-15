@@ -209,6 +209,22 @@ end
 @osrfunc PosQ(u) = _posq(u)
 @osrfunc NegQ(u) = !_eq(u, 0) && !_posq(u)
 
+# SumBaseQ[u]: u is a sum, or a sum to an odd power
+function _sum_base(u)
+    u = _s(u)
+    u.kind == SymJ.ADD && return true
+    u.kind == SymJ.POW && _isinteger(u.args[2]) && isodd(numerator(_rat(u.args[2]))) && _sum_base(u.args[1])
+end
+@osrfunc SumBaseQ(u) = _sum_base(u)
+# SplitProduct[f, u]: the list {v, u/v} for the first factor v of u with f[v], else False.
+# 1.1.3.1 #53 and 1.1.3.2 #89, 1/(a + b x^4) and x^2/(a + b x^4) with a/b positive, want
+# no sum among the factors of a and b: AtomQ[SplitProduct[SumBaseQ, a]].
+@osrfunc function SplitProduct(f, u)
+    u = _s(u)
+    fs = _factors(u)
+    i = findfirst(v -> _applyhead(f, (v,)) === true, fs)
+    i === nothing ? false : Any[fs[i], _s(u / fs[i])]
+end
 # LeafCount: the size of the expression tree, as Mathematica counts it (approximately)
 function leafcount(u)
     u isa Sym || return 1

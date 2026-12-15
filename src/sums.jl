@@ -14,7 +14,7 @@ _free(u, x) = !has(_s(u), _s(x))
 @osrfunc SumQ(u) = u isa Sym && u.kind == SymJ.ADD
 @osrfunc ProductQ(u) = u isa Sym && u.kind == SymJ.MUL
 @osrfunc PowerQ(u) = u isa Sym && u.kind == SymJ.POW
-@osrfunc AtomQ(u) = !(u isa Sym) || u.kind in (SymJ.NUMBER, SymJ.SYMBOL, SymJ.CONSTANT, SymJ.PARAMETER)
+@osrfunc AtomQ(u) = !(u isa AbstractVector) && (!(u isa Sym) || u.kind in (SymJ.NUMBER, SymJ.SYMBOL, SymJ.CONSTANT, SymJ.PARAMETER))
 @osrfunc FreeTerms(u, x) = sum(t for t in _terms(_s(u)) if _free(t, x); init = SymJ.ZERO)
 @osrfunc NonfreeTerms(u, x) = sum(t for t in _terms(_s(u)) if !_free(t, x); init = SymJ.ZERO)
 @osrfunc FreeFactors(u, x) = prod(f for f in _factors(_s(u)) if _free(f, x); init = SymJ.ONE)
