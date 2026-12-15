@@ -246,6 +246,20 @@ function _linear_powers(P::Sym, w::Sym)
     (ps === nothing || any(p -> has(p, y) || has(p, X), ps)) && return nothing
     ps
 end
+# RUBI's ExpandLinearProduct[v, u, a, b, x], u a polynomial in x: v u as Σ v p_k (a + b
+# x)^k, p_k the coefficients of u with x -> (x - a)/b (CoefficientList), each simplified
+# (SimplifyTerm). 2.3 #29, Int[u F^(a + b (c + d x)^n)] with u a polynomial, then has
+# (c + d x)^k F^(e/(c + d x)) for (a + b x)^2 F^(e/(c + d x)) (2.3 #403); expanded in x,
+# x F^(e/(c + d x)) has no rule. Unlike _linear_powers, a = 0 is allowed, as RUBI's.
+FUNCS["ExpandLinearProduct"] = function (v, u, a, b, x)
+    v, u, a, b = _s(v), _s(u), _s(a), _s(b)
+    # otherwise (its rules' constraints rule it out) v u unexpanded, as RUBI's undefined case
+    (FUNCS["PolyQ"](u, X) && _free(a, X) && _free(b, X) && !iszero(b)) || return v * u
+    y = Sym(:𝓎)
+    ps = _coeffs(expand(subs(u, X => (y - a) / b)), y)
+    (ps === nothing || any(p -> has(p, y) || has(p, X), ps)) && return v * u
+    sum((v * SymJ.simplify(p) * (a + b * X)^(k - 1) for (k, p) in enumerate(ps) if !iszero(p)); init = SymJ.ZERO)
+end
 # RUBI's ExpandIntegrand[u (a + b Log[c (d (e + f x)^p)^q])^n, x], u a polynomial:
 # ExpandLinearProduct, u in powers of e + f x, each term with the power of the sum, so
 # that x (a + b log(c (d + e x)^n))^(5/2) is (d + e x)/e (...)^(5/2) - d/e (...)^(5/2) and

@@ -21,7 +21,7 @@ The sections below are as of 2026-11-28 (with a note from 2026-12-04). Since the
 
 **Full suite after #81:** 7,138 verified, 712 unevaluated, 7 timeout, 0 wrong, 14 error. This comes from the per-PR runs: #81's run had 3 wrong, and those are the three cases #80 fixes. It was not rerun as one suite.
 
-**Still skipped at load:** 45 rules (`R.skipped`). The largest groups are `InertTrigFreeQ` (9), `Integral` (8), the `PowerOfLinear*` family (6), `Discriminant`/`InverseFunctionOfLinear`/`SubstForInverseFunction` (4), and `pat(::Float64)` (3). The rest are `Root`, `ExpandLinearProduct`, `C`, `Expon` in a `MatchQ` pattern, `SubstPower`, `SplitProduct`/`SumBaseQ`, `Factorial`, `RationalFunctionExponents` and `FunctionExpand`.
+**Still skipped at load:** 43 rules (`R.skipped`). The largest groups are `InertTrigFreeQ` (9), `Integral` (8), the `PowerOfLinear*` family (6), `Discriminant`/`InverseFunctionOfLinear`/`SubstForInverseFunction` (4), and `pat(::Float64)` (3). The rest are `Root`, `C`, `Expon` in a `MatchQ` pattern, `SubstPower`, `SplitProduct`/`SumBaseQ`, `Factorial`, `RationalFunctionExponents` and `FunctionExpand`.
 
 **Measuring now:** `notes/harness/job2.sh` and `timing2.jl`, the resumable runner that stops stuck jobs, on `notes/handoff-scripts/picks.tsv`. It is split into chunks so each Julia process restarts often, with main and the branch run side by side by `xargs -P 2`. The machine shut down under load on 2026-12-11, so use at most 2 processes.
 
