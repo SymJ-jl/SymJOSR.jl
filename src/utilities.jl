@@ -103,7 +103,64 @@ function _simplify_integrand1(u)
     v = cancel(u)
     w = leafcount(v) <= leafcount(u) ? v : u
     w = _perfect_power_bases(w)
+    v = _rationalize_conjugate(w)
+    v === nothing || return v
     _has_sin_cos(w) ? _trig_ratios(w) : w
+end
+# Mathematica's Simplify also clears a sum with a square root from a denominator when its
+# conjugate makes it simpler: with s = sqrt(x^2 - x), (4x - 1)^2 - 16 s^2 is 8x + 1, and
+# u'/u for u = 4s + 4x - 1 is (4x + 2 + 4s)/(s (8x + 1)), as the log(1 + 8x) of RUBI's
+# answers shows (3.5 #101-#104, #106, #107, by parts). Here for a factor A + B sqrt(Q) of the
+# denominator (A, B, Q polynomials in x) when A^2 - B^2 Q has a lower degree than A^2,
+# with Q the only radicand, and only when the result is no larger than u; else nothing.
+function _rationalize_conjugate(u::Sym)
+    u.kind == SymJ.MUL || u.kind == SymJ.POW || return nothing
+    fs = u.kind == SymJ.MUL ? zip(u.args, u.exps) : ((u.args[1], u.args[2]),)
+    any(((b, e),) -> b.kind == SymJ.ADD && _isinteger(e) && _rat(e) < 0 && !isempty(_sqrt_radicands!(Sym[], b)), fs) ||
+        return nothing
+    qs = unique(_sqrt_radicands!(Sym[], u))
+    length(qs) == 1 || return nothing
+    Q = only(qs)
+    FUNCS["PolynomialQ"](Q, X) || return nothing
+    σ, r = Sym(:𝓈), sqrt(Q)
+    n, d = SymJ.numer_denom(u)
+    n, d = subs(n, r => σ), subs(d, r => σ)
+    (isempty(_sqrt_radicands!(Sym[], n)) && isempty(_sqrt_radicands!(Sym[], d))) || return nothing
+    # only the sums with σ are multiplied out (P over D); the other factors stay as they are
+    facs(w) = w.kind == SymJ.MUL ? collect(zip(w.args, w.exps)) : w.kind == SymJ.POW ? [(w.args[1], w.args[2])] : [(w, SymJ.ONE)]
+    sums(f, k) = f.kind == SymJ.ADD && has(f, σ) && _isinteger(k) && _rat(k) > 0
+    dg(p) = length(something(_coeffs(expand(p), X), ())) - 1
+    P, D, rest = SymJ.ONE, SymJ.ONE, n / d
+    for (f, k) in facs(d)
+        sums(f, k) || continue
+        cs = _coeffs(f, σ)
+        (cs !== nothing && length(cs) == 2 && all(c -> FUNCS["PolynomialQ"](c, X), cs)) || continue
+        A, B = cs
+        Δ = expand(A^2 - B^2 * Q)
+        (!iszero(Δ) && dg(Δ) < dg(A^2)) || continue
+        P, D, rest = P * (A - B * σ)^k, D * Δ^k, rest * f^k
+    end
+    isone(P) && return nothing
+    for (f, k) in facs(n)
+        sums(f, k) && ((P, rest) = (P * f^k, rest / f^k))
+    end
+    cs = _coeffs(expand(P), σ)                   # σ^2 = Q: P = p0 + p1 σ
+    (cs === nothing || any(c -> has(c, σ), cs)) && return nothing
+    P = expand(sum((c * Q^((i - 1) ÷ 2) * (iseven(i) ? σ : SymJ.ONE) for (i, c) in enumerate(cs)); init = SymJ.ZERO))
+    v = _s(subs(rest * cancel(P / D), σ => r))
+    leafcount(v) <= leafcount(u) ? v : nothing
+end
+# the radicands Q, with x, of the half-integer powers in u
+function _sqrt_radicands!(out, u)
+    u isa Sym || return out
+    half(b, e) = e isa Sym && has(b, X) && _isrational(e) && denominator(_rat(e)) == 2 && push!(out, b)
+    if u.kind == SymJ.POW
+        half(u.args[1], u.args[2])
+    elseif u.kind == SymJ.MUL
+        foreach(((b, e),) -> half(b, e), zip(u.args, u.exps))
+    end
+    foreach(a -> _sqrt_radicands!(out, a), u.args)
+    out
 end
 # Mathematica's Simplify (the start of RUBI's SimplifyIntegrand) factors a polynomial
 # that is a power of a linear one: (d^3 + 3 d^2 e x + 3 d e^2 x^2 + e^3 x^3)^m is
