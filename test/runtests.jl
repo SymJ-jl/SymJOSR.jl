@@ -1612,6 +1612,31 @@ end
     @test r !== nothing && !S._has_int(r) && S._verify(r, u)
 end
 
+@testset "1/(A + β sqrt(Q)), Q quadratic" begin
+    X = S.X
+    num(e, z) = ComplexF64(S._num(subs(e, X => Sym(z)), true))
+    q(e) = S._expand_root_denominator(S._s(e))
+    @test q(1 / (1 + sqrt(1 - X^2))) === nothing && q(X / (2 + sqrt(1 - X^2))) === nothing && q(asin(X) / (2 + sqrt(1 - X^2))) === nothing
+    @test q(1 / (X + sqrt(1 - X^2))) === nothing && q(1 / (1 + sqrt(1 - X))) === nothing && q(1 / sqrt(1 - X^2)) === nothing
+    @test S._eq(q(1 / (2 + sqrt(1 - X^2))), (2 - sqrt(1 - X^2)) / (3 + X^2))
+    # Charlwood #14, 1.3.2 #649, #673, #796, Timofeev #259, #287 and others; (a, b) around
+    # the zero of A^2 - β^2 Q: no jump there, and a value (these have no pole)
+    for (f, a, b, x0) in ((asin(X) / (1 + sqrt(1 - X^2)), -0.6, 0.5, 0.0), ((X^2 + X - 1) / (1 + sqrt(X^2 + 1)), -0.6, 0.5, 0.0),
+                          (sqrt(2X^2 + 1) / (1 + sqrt(2X^2 + 1)), -0.6, 0.5, 0.0), ((X - 1) / (1 + sqrt(X^2 + 1)), -0.6, 0.5, 0.0),
+                          ((4X - sqrt(1 - X^2)) / (5 + sqrt(1 - X^2)), -0.6, 0.5, 0.0), (1 / (1 + sqrt(X^2 + 2X + 2)), -1.6, 0.5, -1.0),
+                          (asinh(X) / (1 + sqrt(X^2 + 1)), -0.6, 0.5, 0.0), (1 / (2 + sqrt(1 - X^2)), -0.6, 0.5, 0.0))
+        r = S.integrate(f, X; timeout = 120)
+        @test r !== nothing && !S._has_int(r) && S._verify(r, f)
+        @test isfinite(num(r, x0))
+        n = 400; h = (b - a) / n                        # Simpson's rule
+        I = h / 3 * sum((k in (0, n) ? 1 : isodd(k) ? 4 : 2) * num(f, a + k * h) for k in 0:n)
+        @test isapprox(num(r, b) - num(r, a), I; atol = 1e-8)
+    end
+    g = (sqrt(X^2 + X + 1) - 3X) / (sqrt(X^2 + X + 1) - 1)        # Timofeev #290
+    r = S.integrate(g, X; timeout = 120)
+    @test r !== nothing && !S._has_int(r) && S._verify(r, g)
+end
+
 @testset "SmartApart: a logarithm as the variable, x outside it a parameter" begin
     X = S.X
     L = log(X)

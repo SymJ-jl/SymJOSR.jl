@@ -377,6 +377,26 @@ function _frac_power_int(u::Sym, depth::Int)
     w = _int_or_nothing(_s(v), depth)
     w === nothing ? nothing : _s(K * w)
 end
+# Not a rule of RUBI's: for b = A + β sqrt(Q), Q quadratic, with A^2 - β^2 Q = -β^2 d (x -
+# x0)^2, ∫ dx/b = (1/β) ∫ dx/sqrt(Q) - (x - x0)/b, with no pole at x0, where 1/b has none
+# (rationalized, 1/(1 + sqrt(1 - x^2)) gives sqrt(1 - x^2)/x - 1/x). And ∫ f/b by parts with
+# it for an f whose derivative is algebraic, such as asin(x) (Charlwood #14): RUBI's
+# by-parts rules want a ∫ dx/b without inverse functions. The antiderivative, or nothing.
+function _root_denominator_int(u::Sym, depth::Int)
+    d = _root_denominator(u)
+    d === nothing && return nothing
+    f, b, A, β, Q = d
+    df = has(f, X) ? _s(diff(f, X)) : SymJ.ZERO
+    iszero(df) || (_transcendental_in_x(f) && !_transcendental_in_x(df)) || return nothing
+    x0 = _double_root(A, β, Q)
+    x0 === nothing && return nothing
+    w = _int_or_nothing(_s(1 / sqrt(Q)), depth)
+    w === nothing && return nothing
+    w = _s(w / β - (X - x0) / b)
+    iszero(df) && return _s(f * w)
+    z = _int_or_nothing(_s(df * w), depth)
+    z === nothing ? nothing : _s(expand(f * w) - z)
+end
 function _int_or_nothing(v::Sym, depth::Int)
     w = try
         _int(v, depth + 1)
@@ -709,7 +729,7 @@ function _int(u::Sym, depth::Int)
     # no rule integrates u: remembered for the rest of this integration, unless a cycle
     # back to an integrand above u (one being integrated when u was reached) cut a branch
     cand === nothing || (st.partial[u] = _s(cand))
-    if isequal(v, u) && (w = _frac_power_int(u, depth)) !== nothing
+    if isequal(v, u) && (w = @something(_frac_power_int(u, depth), _root_denominator_int(u, depth), Some(nothing))) !== nothing
         st.trace === nothing && (st.done[u] = w)
         return w
     end
