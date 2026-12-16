@@ -778,17 +778,13 @@ function _foe_collect!(acc, u, x, flag::Ref{Bool})
         return all(a -> _foe_collect!(acc, a, x, flag), u.args)
     elseif k == SymJ.POW
         b, e = u.args
-        if !has(b, x)
-            _linear_in(e, x) || return false
-            flag[] = true; push!(acc, (b, e)); return true
-        end
+        has(b, x) || return _foe_collect_power!(acc, b, e, x, flag)
         has(e, x) && return false
         return _foe_collect!(acc, b, x, flag)
     elseif k == SymJ.MUL
         for (b, e) in zip(u.args, u.exps)
             if !has(b, x) && has(e, x)
-                _linear_in(e, x) || return false
-                flag[] = true; push!(acc, (b, e))
+                _foe_collect_power!(acc, b, e, x, flag) || return false
             else
                 has(e, x) && return false
                 _foe_collect!(acc, b, x, flag) || return false
@@ -797,6 +793,19 @@ function _foe_collect!(acc, u, x, flag::Ref{Bool})
         return true
     end
     all(a -> _foe_collect!(acc, a, x, flag), u.args)
+end
+
+# B^e, B free of x: RUBI's test splits a sum e into a product of powers, and looks into an
+# exponent that is not linear, so E^(x + E^x) is E^x E^(E^x), a function of E^x
+function _foe_collect_power!(acc, B, e, x, flag)
+    for t in (_linear_in(e, x) ? [e] : _terms(e))
+        if _linear_in(t, x)
+            flag[] = true; push!(acc, (B, t))
+        else
+            _foe_collect!(acc, t, x, flag) || return false
+        end
+    end
+    true
 end
 
 # the substitution: (base, unit exponent w with v = base^w, D), or nothing
@@ -828,7 +837,9 @@ function _foe_replace(u, x, B0, w)
     has(u, x) || return u
     C = FUNCS["Coefficient"]
     unit = log(B0) * C(w, x, Sym(1))                  # log of v per unit of x
-    pw(B, e) = B^C(e, x, Sym(0)) * x^cancel(log(B) * C(e, x, Sym(1)) / unit)
+    pw1(B, e) = B^C(e, x, Sym(0)) * x^cancel(log(B) * C(e, x, Sym(1)) / unit)
+    pw(B, e) = _linear_in(e, x) ? pw1(B, e) :
+        prod(_linear_in(t, x) ? pw1(B, t) : B^_foe_replace(t, x, B0, w) for t in _terms(e); init = SymJ.ONE)
     k = u.kind
     if k == SymJ.FN && u.name in _HYPERBOLIC && length(u.args) == 1 && _linear_in(u.args[1], x)
         return _foe_replace(_trig_to_exp(u), x, B0, w)
@@ -1286,4 +1297,20 @@ end
 # goes on through the trig rules: RUBI's hyperbolic rules would take the sinh forms).
 for (k, n) in ("Tan" => :tan, "Cot" => :cot)
     FUNCS[k] = a -> _active_trig(n, _s(a))
+end
+# Sin[v] and Cos[v] only in 4.7.5's own substitutions, the rules With[{v = FunctionOfTrig[u,
+# x]}, ...]: for exp(n sinh(w)) sinh(2 w), v is i w and the new variable sinh(w) (6.7.1
+# #1004-#1011). Not when u has trig functions of v, written so by 4.1.0.1's rule.
+_has_linear_fn(u, names) = u isa Sym && has(u, X) &&
+    ((u.kind == SymJ.FN && u.name in names && length(u.args) == 1 && _linear_in(u.args[1], X)) ||
+     any(a -> _has_linear_fn(a, names), u.args) || any(a -> _has_linear_fn(a, names), u.exps))
+for (k, n) in ("ActiveSin" => :sin, "ActiveCos" => :cos)
+    FUNCS[k] = (v, u) -> _has_linear_fn(_s(u), _TRIG) ? apply_function(n, Sym[_s(v)]) : _active_trig(n, _s(v))
+end
+_active_heads(e) = !(e isa AbstractVector) ? e :
+    e == Any["Sin", "v"] ? Any["ActiveSin", "v", "u"] : e == Any["Cos", "v"] ? Any["ActiveCos", "v", "u"] : Any[_active_heads(a) for a in e]
+function _active_trig_rule(r)
+    res = r["result"]
+    (res isa AbstractVector && length(res) == 3 && res[1] == "With" && res[2] == Any["List", Any["Set", "v", Any["FunctionOfTrig", "u", "x"]]]) || return r
+    merge(Dict{String,Any}(r), Dict{String,Any}("result" => _active_heads(res)))
 end
