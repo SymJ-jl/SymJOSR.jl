@@ -1696,3 +1696,17 @@ end
     # no negative power: left to the other cases
     @test S._expand_exp_linear_powers(S._s(u * (1 + E2)^3)) === nothing
 end
+
+@testset "(a + b atan(c x))^p/(d + i c d x)^k: partial fractions over ℚ(i)" begin
+    # 1 + i c x divides 1 + c^2 x^2: SymJ's apart divided by zero on ExpandIntegrand's
+    # 1/((d + i c d x)^k (1 + c^2 x^2)), and 22 problems of 5.3.4 had no answer or timed out
+    X = S.X
+    F = "5-inverse/5.3-inverse/5.3.4-u-(a+b-arctan(c-x))^p.json"
+    tests = S.JSON.parsefile(joinpath(S.rules_dir(), "tests", F))["tests"]
+    # x^-1 and p = 1, k = 3; x^-1 and p = 2, k = 2; p = 3, k = 3
+    for id in (63, 108, 125)
+        u = S.read_osr(only(filter(t -> t["id"] == id, tests))["expression"])
+        r = S.integrate(u, X; timeout = 120)
+        @test r !== nothing && S._verify(r, u)
+    end
+end
