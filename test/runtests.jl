@@ -252,6 +252,18 @@ end
     f = sqrt(a + b * X) / X
     @test S._verify(r, f)
     @test all(_ -> S._verify(r, f), 1:3) && !S._verify(2r, f)
+    # on the cut, z > 1, at every real point: 4.1.0 #343's answer, and one as 4.1.2.1 #634's
+    H(p...) = SymJ.apply_function(:_₂F₁, Sym[Sym.(p[1:3])..., p[4]])
+    m, c = SymJ.Sym(:m), csc(X)
+    r1 = H((1 - m) / 2, 1, (3 - m) / 2, c^2) * sin(X)^m * c / (1 - m)
+    z = (3 + 2sin(X)) * 2 / (1 - sin(X))
+    r2 = H(-m, 1 // 2 - m, 1 - m, z) * ((-5 - 5sin(X)) / (1 - sin(X)))^(1 // 2 - m) * cos(X) *
+         (1 + sin(X))^(m - 1) * (3 + 2sin(X))^(-m) / (-5m)
+    f2 = (1 + sin(X))^m * (3 + 2sin(X))^(-m - 1)
+    for (r, f) in ((r1, sin(X)^m * sec(X)), (r2, f2))
+        @test S._verify(r, f)
+        @test !S._verify(-r, f) && !S._verify(2r, f) && !S._verify(r + X, f)
+    end
 end
 
 @testset "formal derivatives" begin
