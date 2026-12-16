@@ -1738,3 +1738,29 @@ end
     @test isequal(F["ActiveSin"](im * X, sin(im * X) * tan(4im * X)), sin(im * X))     # written with sin: as it is
     @test solved(u) && solved(exp(n * cosh(a / 2 + b * X / 2)) * sinh(a + b * X))
 end
+
+@testset "N/(a + b x^n) (e + f x)^p over the binomial's roots, as RUBI's ExpandBinomial" begin
+    X, F = S.X, S.FUNCS
+    @syms a b c d e f m n p
+    w = S._s(X^2 * (e + f * X)^n / (a + b * X^3))
+    v = F["RationalFunctionExpand"](w, X)
+    # compared by value: the sum over the cube roots does not simplify back
+    same(v, w) = all(z -> isapprox(S._value_at(v, X, z), S._value_at(w, X, z); rtol = 1e-10),
+                     (0.43 + 0.29im, 0.71 - 0.13im, -1.3 + 0.4im))
+    @test length(S._terms(v)) == 3 && same(v, w)
+    w = S._s((c + d * X) * (e + f * X)^n / (a + b * X^4))          # a numerator of two terms
+    v = S._split_binomial_by_power(w)
+    @test length(S._terms(v)) == 4 && same(v, w)
+    # not for a rational power, two kinds of nonrational factors or a denominator not a binomial
+    @test S._split_binomial_by_power(S._s(sqrt(e + f * X) / (a + b * X^3))) === nothing
+    @test S._split_binomial_by_power(S._s(sin(X) * (e + f * X)^n / (a + b * X^3))) === nothing
+    @test S._split_binomial_by_power(S._s((e + f * X)^n / (a + c * X + b * X^3))) === nothing
+    for u in (X^5 * (e + f * X)^n / (a + b * X^3),                 # 1.3.2 #163, #170, #172, #201
+              (e + f * X)^n / (X^2 * (a + b * X^3)),
+              X^m * (e + f * X)^n / (a + b * X^3),
+              X^3 * (c + d * X)^n / (a + b * X^4),
+              (d + e * X)^m * log(c * (a + b * X^3)^p))            # 3.4 #206
+        r = S.integrate(u, X; timeout = 120)
+        @test r !== nothing && S._verify(r, S._s(u))
+    end
+end
