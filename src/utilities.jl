@@ -988,7 +988,9 @@ function _easyd(u, x)
     (u.kind in (SymJ.SYMBOL, SymJ.NUMBER) || _free(u, x)) && return true
     FUNCS["BinomialQ"](u, x) && return true
     if u.kind == SymJ.MUL
-        nf = filter(f -> !_free(f, x), _factors(u))
+        # (EasyDQ[u_.*x_^m_., x] is EasyDQ[u, x]: a power of x aside)
+        nf = filter(f -> !_free(f, x) && !_xpower(f, x), _factors(u))
+        isempty(nf) && return true
         length(nf) == 1 && return _easyd(only(nf), x)
         # a product of powers of linears
         return all(f -> (f.kind == SymJ.POW ? FUNCS["LinearQ"](f.args[1], x) && _free(f.args[2], x) : FUNCS["LinearQ"](f, x)), nf)
@@ -1007,6 +1009,7 @@ function _easyd(u, x)
     end
     false
 end
+_xpower(f, x) = isequal(f, x) || (f.kind == SymJ.POW && isequal(f.args[1], x) && _free(f.args[2], x))
 FUNCS["EasyDQ"] = (u, x) -> _easyd(_s(u), _s(x))
 
 # q is (numerically) not free of x: its values at two points differ. A quick test before
@@ -1017,10 +1020,18 @@ function _numerically_nonfree(q::Sym, x::Sym)
     (v1 === nothing || v2 === nothing) && return false
     abs(v1 - v2) > 1e-6 * (1 + abs(v1))
 end
+# q's values at the two points agree, small ones too (1e-27 and 1e-14 do not): worth a
+# simplify, which is slow, to show it is free of x
+function _numerically_constant(q::Sym, x::Sym)
+    v1, v2 = _value_at(q, x, 0.43 + 0.29im), _value_at(q, x, 0.71 - 0.13im)
+    v1 !== nothing && v2 !== nothing && abs(v1 - v2) <= 1e-6 * max(abs(v1), abs(v2))
+end
 
 # DerivativeDivides[y, u, x]: u/D[y, x] when it is free of x, else False; False when y
 # is a multiple of x, is not easy to differentiate (EasyDQ), or is a polynomial and u is
-# not one of degree one less
+# not one of degree one less. RUBI's test is Simplify[u/D[y, x]]: cancel does it for most,
+# and simplify, which knows sin, cos and tan of x to be related (csc(x) sec(x) over the
+# derivative of log(tan(x)) is 1), for a quotient whose values are the same.
 FUNCS["DerivativeDivides"] = function (y, u, x)
     y, u, x = _s(y), _s(u), _s(x)
     _free(cancel(y / x), x) && return false
@@ -1033,8 +1044,11 @@ FUNCS["DerivativeDivides"] = function (y, u, x)
     iszero(v) && return false
     q = u / v
     _numerically_nonfree(q, x) && return false
-    q = cancel(q)
-    _free(q, x) ? q : false
+    c = cancel(q)
+    _free(c, x) && return c
+    _numerically_constant(q, x) || return false
+    c = simplify(q)
+    _free(c, x) ? c : false
 end
 
 # FunctionOfLog[u, x]: {f(x), a x^n, n} when u is f(log(a x^n)) (every log in u of the one

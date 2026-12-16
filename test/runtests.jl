@@ -132,8 +132,9 @@ end
     @test isequal(F["DerivativeDivides"](X^2 + 1, 3 * X, X), Sym(3//2))
     @test F["DerivativeDivides"](X^2 + 1, X^2, X) === false && F["DerivativeDivides"](a * X, Sym(1), X) === false
     @test isequal(F["DerivativeDivides"](sin(X), 2 * cos(X), X), Sym(2)) && F["DerivativeDivides"](sin(X), sin(X), X) === false
-    # EasyDQ: functions of easy arguments, sums, one nonfree factor; not x*sin(x)
-    @test F["EasyDQ"](sin(a + b * X), X) && F["EasyDQ"](a * X^2 + sqrt(X), X) && !F["EasyDQ"](X * sin(X), X)
+    # EasyDQ: functions of easy arguments, sums, one nonfree factor and a power of x (RUBI's
+    # EasyDQ[u_.*x_^m_., x] := EasyDQ[u, x]); not sin(x)*cos(x)
+    @test F["EasyDQ"](sin(a + b * X), X) && F["EasyDQ"](a * X^2 + sqrt(X), X) && F["EasyDQ"](X * sin(X), X) && !F["EasyDQ"](sin(X) * cos(X), X)
     # EqQ: the numeric test before simplify rejects only what is not equal
     @test F["EqQ"](sin(X)^2 + cos(X)^2, 1) && !F["EqQ"](sin(X), cos(X)) && F["EqQ"](sqrt(a)^2, a)
     # a constant integrand, without a rule for it
@@ -1709,4 +1710,31 @@ end
         r = S.integrate(u, X; timeout = 120)
         @test r !== nothing && S._verify(r, u)
     end
+end
+
+@testset "inner substitutions: exponentials of exponentials, DerivativeDivides, Sin[I w]" begin
+    X, F = S.X, S.FUNCS
+    @syms a b n
+    solved(u) = (r = S.integrate(u, X; timeout = 120); r !== nothing && S._verify(r, S._s(u)))
+    # E^(x + E^x) is E^x E^(E^x), a function of E^x (2.3 #715, #716)
+    @test F["FunctionOfExponentialQ"](exp(X + exp(X)), X)
+    @test isequal(F["FunctionOfExponentialFunction"](exp(X + exp(X)), X), S._s(X * exp(X)))
+    @test !F["FunctionOfExponentialQ"](exp(X + exp(X^2)), X) && !F["FunctionOfExponentialQ"](exp(X) * X, X)
+    @test solved(exp(X + exp(X))) && solved(exp(X + exp(exp(X)) + exp(X)))
+    # quotients free of x that cancel does not show, as RUBI's Simplify
+    @test isequal(F["DerivativeDivides"](log(tan(X)), csc(X) * sec(X), X), Sym(1))
+    @test isequal(F["DerivativeDivides"](log(tanh(X)), csch(2X), X), Sym(1 // 2))
+    @test F["DerivativeDivides"](log(tan(X)), csc(X) * sec(X)^2, X) === false
+    # EasyDQ[u x^m, x] is EasyDQ[u, x]
+    @test F["EasyDQ"](a * X * cos(a * X) - sin(a * X), X)
+    # values both small but not the same: not a constant
+    @test S._numerically_constant(S._s(log(tan(X)) / log(tan(X))), X) && !S._numerically_constant(S._s(X^60), X)
+    @test solved(log(tan(X)) / (sin(X) * cos(X)))                      # Stewart #301
+    @test solved(X * sin(a * X) / (a * X * cos(a * X) - sin(a * X))^2) # 4.7.7 #592
+    @test solved(log(1 + im * sqrt(1 - a * X) / sqrt(1 + a * X)) / (1 - a^2 * X^2))    # 3.5 #280
+    # 4.7.5's substitutions for hyperbolic functions: Sin[I w] is I Sinh[w] (6.7.1 #1004, #1010)
+    v, u = im * (a + b * X), exp(n * sinh(a + b * X)) * sinh(2a + 2b * X)
+    @test S._eq(F["ActiveSin"](v, u), im * sinh(a + b * X)) && S._eq(F["ActiveCos"](v, u), cosh(a + b * X))
+    @test isequal(F["ActiveSin"](im * X, sin(im * X) * tan(4im * X)), sin(im * X))     # written with sin: as it is
+    @test solved(u) && solved(exp(n * cosh(a / 2 + b * X / 2)) * sinh(a + b * X))
 end
