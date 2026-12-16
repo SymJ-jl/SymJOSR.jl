@@ -19,7 +19,11 @@ read_osr(n; free::Bool = true) = _s(ev(n, Ctx(Dict{Symbol,Any}(), 0, free)))
 # every ₂F₁ argument off its cut z ≥ 1 (values positive at first, then of either sign:
 # an argument such as b x/a + 1 is above 1 for all positive values). Disagreement at a
 # fair point is "wrong". When too few fair points turn up in this range of values
-# (asin(2x - 5) needs 2 < x < 3), points need only keep the ₂F₁s off their cuts.
+# (asin(2x - 5) needs 2 < x < 3), points need only keep the ₂F₁s off their cuts. Some
+# answers have no such point, as z > 1 for all real values (csc(x)^2, 4.1.0 #343), or
+# only ones where the other factors' branches disagree (1.1.3.2 #2989). Those get a last
+# try at any points: SymJ's value on the cut is the one from below, where 1 - z has the
+# argument π as it has in (1 - z)^n (SymJ #341, #343).
 function _verify(r::Sym, f::Sym; points = 3)
     f, r = _concrete_functions(f, r)            # f(x), f'(x): as concrete functions
     d = diff(r, X) - f
@@ -29,7 +33,8 @@ function _verify(r::Sym, f::Sym; points = 3)
     floats = _has_special(r) || _has_special(f)
     v = _verify_at(d, f, syms, zs, bs, points, Random.Xoshiro(hash(string(f))), true, floats)
     v === nothing || return v
-    _verify_at(d, f, syms, zs, Sym[], points, Random.Xoshiro(hash(string(f))), false, floats) === true
+    anywhere(zs) = _verify_at(d, f, syms, zs, Sym[], points, Random.Xoshiro(hash(string(f))), false, floats) === true
+    anywhere(zs) || (!isempty(zs) && anywhere(Sym[]))
 end
 
 # A disagreement in floats is confirmed at the exact point: a long answer can lose most
