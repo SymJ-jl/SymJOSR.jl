@@ -1276,17 +1276,11 @@ FUNCS["RationalFunctionExpand"] = function (u, x)
     w = _split_binomial_by_power(u)
     w === nothing ? v : w
 end
-# N/(a + b x^n) times symbolic powers of linears, (e + f x)^p, over the binomial's roots, as
-# RUBI's ExpandBinomial: with q = Rt[-a/b, n] the roots are r = (-1)^(2k/n) q and the
-# coefficient of 1/(x - r) is N(r)/(n b r^(n-1)) = -r N(r)/(n a). Each (e + f x)^p/(x - r) is a
-# ₂F₁, with x^m too an AppellF1 (1.3.2 #163-#172). Not for a rational p: (c + d x)^(1/2) has
-# its own substitutions. The sum, or nothing.
-function _split_binomial_by_power(u::Sym)
-    ps = filter(f -> has(f, X) && !_is_rational_in_x(f), _factors(u))
-    (!isempty(ps) && all(f -> f.kind == SymJ.POW && !has(f.args[2], X) &&
-        !_isrational(f.args[2]) && _linear_in(f.args[1], X), ps)) || return nothing
-    rest = prod(ps)
-    nu, de = SymJ.numer_denom(_s(u / rest))
+# N/(a + b x^n), n ≥ 2 and N of degree less than n, over the binomial's roots, as RUBI's
+# ExpandBinomial: with q = Rt[-a/b, n] the roots are r = (-1)^(2k/n) q and the coefficient of
+# 1/(x - r) is N(r)/(n b r^(n-1)) = -r N(r)/(n a). The terms, or nothing.
+function _binomial_over_roots(v::Sym)
+    nu, de = SymJ.numer_denom(v)
     cs, cn = _coeffs(de, X), _coeffs(nu, X)
     (cs === nothing || cn === nothing) && return nothing
     n = length(cs) - 1
@@ -1295,10 +1289,79 @@ function _split_binomial_by_power(u::Sym)
     q = FUNCS["Rt"](-a / b, n)
     # r^j for the k-th root, with q^n = -a/b
     rpow(k, j) = Sym(-1)^Sym(mod(2k * j, 2n) // n) * (j >= n ? -a / b * q^(j - n) : q^j)
-    sum(1:n) do k
+    map(1:n) do k
         c = sum(cn[j+1] * rpow(k, j + 1) for j in 0:length(cn)-1)
-        -c / (n * a) / (X - rpow(k, 1)) * rest
+        -c / (n * a) / (X - rpow(k, 1))
     end
+end
+# the same times symbolic powers of linears, (e + f x)^p: each (e + f x)^p/(x - r) is a ₂F₁,
+# with x^m too an AppellF1 (1.3.2 #163-#172). Not for a rational p: (c + d x)^(1/2) has its
+# own substitutions. The sum, or nothing.
+function _split_binomial_by_power(u::Sym)
+    ps = filter(f -> has(f, X) && !_is_rational_in_x(f), _factors(u))
+    (!isempty(ps) && all(f -> f.kind == SymJ.POW && !has(f.args[2], X) &&
+        !_isrational(f.args[2]) && _linear_in(f.args[1], X), ps)) || return nothing
+    rest = prod(ps)
+    ts = _binomial_over_roots(_s(u / rest))
+    ts === nothing ? nothing : sum(t * rest for t in ts)
+end
+# 9.3-M#58: Int[v/(a + b u^n)], v a polynomial in u = u(x), is ExpandIntegrand[N(x)/(a + b x^n),
+# x] with x -> u. Our ExpandIntegrand leaves it whole or in terms the rules for x^m/(a + b x^n)
+# do; with u back in there are none, so in this rule it is split over the roots: x^2/(2 - (1 +
+# x^2)^4) is a sum of terms c/(1 + x^2 - r) (1.3.1 #387-#392). n = 2 has rules of its own.
+FUNCS["ExpandOverRoots"] = function (v, x)
+    v = _s(v)
+    cs = _coeffs(SymJ.numer_denom(v)[2], X)
+    ts = cs !== nothing && length(cs) > 3 ? _binomial_over_roots(v) : nothing
+    ts === nothing ? FUNCS["ExpandIntegrand"](v, x) : sum(ts)
+end
+_rename_head(e, h, g) = e isa AbstractVector ? Any[i == 1 && a == h ? g : _rename_head(a, h, g) for (i, a) in enumerate(e)] : e
+_has_head(e, h) = e isa AbstractVector && ((!isempty(e) && e[1] == h) || any(a -> _has_head(a, h), e))
+_over_roots_rule(r) = !_has_head(r["result"], "PolynomialInSubst") ? r :
+    merge(Dict{String,Any}(r), Dict{String,Any}("result" => _rename_head(r["result"], "ExpandIntegrand", "ExpandOverRoots")))
+
+# u/Q for 1.3.3 #14's Q = a + b x^2 + c x^3 + d x^4 + e x^6 (b^2 = 3 a d, b^3 = 27 a^2 e), u =
+# x^m times a polynomial. RUBI's rule factors Q into three quadratics and expands; here the
+# expansion is written down: with B = b/(3a) and s^3 = c/a, Q = a ((1 + B x^2)^3 + (s x)^3), and
+# 1/(y^3 + z^3) is the sum over r^3 = -1 of 1/(3 r^2 z^2 (y - r z)). So u/Q is the sum of
+# u/(3 a r^2 s^2 x^2 (1 - r s x + B x^2)), each reduced to L(x) + (c0 + c1 x)/(1 - r s x +
+# B x^2), L of powers of x. L's coefficients are polynomials in t = r s, and over the three r
+# the sum of r^k is 3 (-1)^(k/3) for k a multiple of 3 and else 0.
+FUNCS["ExpandOverCubes"] = function (u, Q, x)
+    u, cs = _s(u), _coeffs(_s(Q), X)
+    nu, de = SymJ.numer_denom(u)
+    cn, cd = _coeffs(nu, X), _coeffs(de, X)
+    (cs === nothing || length(cs) != 7 || iszero(cs[1]) || iszero(cs[4]) || cn === nothing ||
+        cd === nothing || !all(iszero, cd[1:end-1])) && throw(OSRError("ExpandOverCubes"))
+    a, B, g = cs[1], cancel(cs[3] / (3cs[1])), cancel(cs[4] / cs[1])
+    s, t = FUNCS["Rt"](g, 3), _ROOTSYMS[1]
+    L, c0s, c1s = Dict{Int,Sym}(), SymJ.ZERO, SymJ.ZERO
+    add!(e, v) = (L[e] = get(L, e, SymJ.ZERO) + v)
+    for (i, c) in enumerate(cn)
+        iszero(c) && continue
+        e = i - 1 - (length(cd) - 1) - 2
+        c0, c1 = SymJ.ONE, SymJ.ZERO
+        for j in 1:abs(e)
+            if e > 0                                         # (c0 + c1 x) x, c1 x^2 divided
+                add!(e - j, c * c1 / B)
+                c0, c1 = expand(-c1 / B), expand(c0 + t * c1 / B)
+            else                                             # (c0 + c1 x)/x, c0/x divided
+                add!(e + j - 1, c * c0)
+                c0, c1 = expand(c1 + t * c0), expand(-B * c0)
+            end
+        end
+        c0s += c * c0
+        c1s += c * c1
+    end
+    w, out = 1 / (3a * cd[end]), SymJ.ZERO
+    for (e, v) in L, (i, c) in enumerate(_coeffs(subs(expand(v), t => X), X))
+        k = i - 3                                            # t^(i-1)/(r^2 s^2) = (r s)^k
+        k % 3 == 0 && (out += 3w * (-1)^abs(k ÷ 3) * g^(k ÷ 3) * c * X^e)
+    end
+    for r in (Sym(-1), Sym(-1)^Sym(1 // 3), -Sym(-1)^Sym(2 // 3))
+        out += w * s / (g * r^2) * subs(expand(c0s) + expand(c1s) * X, t => r * s) / (1 - r * s * X + B * X^2)
+    end
+    _s(out)
 end
 
 # Mathematica evaluates an active trig function of a product with the factor I (Sin[I w] =

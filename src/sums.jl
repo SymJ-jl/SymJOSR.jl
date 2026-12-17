@@ -52,6 +52,20 @@ FUNCS["IntTerm"] = (u, x) -> _intterm(_s(u))
 # If[TrueQ[$LoadShowSteps], ...], rules with With). Each is put first in its file ("at" =>
 # "end": last) while the file has no rule with the same result head; `head` names it.
 const HOST_MISSING = Dict{String,Vector{Any}}(
+    # 1.3.3 #14 (which OSR has) for p = -1, with the expansion of its three quadratics written
+    # down: our ExpandIntegrand has no partial fractions for them (1.3.1 #136-#142).
+    "1-algebraic/1.3-polynomial/1.3.3-P(x)^p.json" => Any[
+        Dict{String,Any}("id" => 1000, "head" => "ExpandOverCubes",
+            "pattern" => Any["Int", Any["Multiply", "u.", Any["Power", "Q6_", "p_"]], "x_symbol"],
+            "constraints" => Any[Any["EqQ", "p", -1], Any["PolyQ", "Q6", "x", 6],
+                Any["EqQ", Any["Coeff", "Q6", "x", 1], 0], Any["EqQ", Any["Coeff", "Q6", "x", 5], 0],
+                Any["NeQ", Any["Coeff", "Q6", "x", 3], 0], Any["RationalFunctionQ", "u", "x"],
+                Any["EqQ", Any["Add", Any["Power", Any["Coeff", "Q6", "x", 2], 2],
+                    Any["Multiply", -3, Any["Coeff", "Q6", "x", 0], Any["Coeff", "Q6", "x", 4]]], 0],
+                Any["EqQ", Any["Add", Any["Power", Any["Coeff", "Q6", "x", 2], 3],
+                    Any["Multiply", -27, Any["Power", Any["Coeff", "Q6", "x", 0], 2], Any["Coeff", "Q6", "x", 6]]], 0]],
+            "result" => Any["Int", Any["ExpandOverCubes", "u", "Q6", "x"], "x"]),
+    ],
     # 2.3 (RUBI's line 104): Int[u_, x_] := With[{v = FunctionOfExponential[u, x]},
     # v/D[v, x] Subst[Int[FunctionOfExponentialFunction[u, x]/x, x], x, v]] /;
     # FunctionOfExponentialQ[u, x] && ...: the substitution v = F^(b x), dropped by OSR
