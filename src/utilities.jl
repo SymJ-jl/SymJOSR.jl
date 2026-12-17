@@ -365,6 +365,26 @@ function _linear_powers(P::Sym, w::Sym)
     (ps === nothing || any(p -> has(p, y) || has(p, X), ps)) && return nothing
     ps
 end
+# RUBI's ExpandIntegrand[u (a + b x)^m F^v, x], u a polynomial, here for v linear and m not an
+# integer: u in powers of a + b x, as above, so that each term is (a + b x)^(m + k) F^v, an
+# incomplete gamma function. In powers of x, x (a + b x)^m F^v has no rule for a symbolic m
+# (8.6 #179, #180, #188-#191). The coefficients are factored when that is shorter (RUBI's
+# SimplifyTerm): (b c - a d)^k/b^k. The sum, or nothing.
+function _expand_power_times_exp(u::Sym)
+    u.kind == SymJ.MUL || return nothing
+    isexp(f) = f.kind == SymJ.POW && _free(f.args[1], X) && has(f.args[2], X) && _linear_in(f.args[2], X)
+    fs = _factors(u)
+    any(isexp, fs) || return nothing
+    F = prod(filter(isexp, fs))
+    rest = filter(!isexp, fs)
+    i = findfirst(f -> f.kind == SymJ.POW && _linear_in(f.args[1], X) && _free(f.args[2], X) && !_isinteger(f.args[2]), rest)
+    i === nothing && return nothing
+    w, m = rest[i].args
+    ps = _linear_powers(prod(rest[j] for j in eachindex(rest) if j != i; init = SymJ.ONE), w)
+    (ps === nothing || count(!iszero, ps) < 2) && return nothing
+    short(p) = (f = FUNCS["Factor"](p); leafcount(f) < leafcount(p) ? f : p)
+    sum(short(ps[k+1]) * w^(m + k) * F for k in 0:length(ps)-1 if !iszero(ps[k+1]))
+end
 # RUBI's ExpandLinearProduct[v, u, a, b, x], u a polynomial in x: v u as Σ v p_k (a + b
 # x)^k, p_k the coefficients of u with x -> (x - a)/b (CoefficientList), each simplified
 # (SimplifyTerm). 2.3 #29, Int[u F^(a + b (c + d x)^n)] with u a polynomial, then has
@@ -469,6 +489,8 @@ function _expand_integrand(u::Sym)
     # fractions, each term times the other factors (SmartApart[RationalFunctionFactors[u,
     # x]] times NonrationalFunctionFactors[u, x]): sin(x)/(x^3 + x^2) is sin(x)/x^2 -
     # sin(x)/x + sin(x)/(x + 1), each a rule's integrand
+    v = _expand_power_times_exp(u)
+    v === nothing || return v
     v = _expand_exp_linear(u)
     v === nothing || return v
     v = _expand_algebraic_trinomial(u)
