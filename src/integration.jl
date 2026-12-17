@@ -295,6 +295,8 @@ function load_rules(; files = nothing, reload::Bool = false)
             end
             if x isa OSRRule
                 push!(rules, x)
+                r2 = _split_power_rule(r)
+                r2 === nothing || push!(rules, _mkrule(f, r2))
             else
                 for h in x
                     missing[h] = get(missing, h, 0) + 1
