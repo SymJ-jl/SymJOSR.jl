@@ -1837,6 +1837,32 @@ end
     end
 end
 
+@testset "ExpandIntegrand: a polynomial times (a + b x)^m F^v, in powers of a + b x" begin
+    X, F = S.X, S.FUNCS
+    @syms a b c d m n
+    E = exp(-a - b * X)
+    Γ(n, z) = subs(S.read_osr(Any["Gamma", "n0", "x"]), Sym(:n0) => n, X => z)
+    v = F["ExpandIntegrand"](S._s((c + d * X)^2 * (a + b * X)^(n - 1) * E), X)
+    @test length(S._terms(v)) == 3 && all(t -> !any(f -> isequal(f, X), S._factors(t)), S._terms(v))
+    @test isapprox(S._value_at(v, X), S._value_at(S._s((c + d * X)^2 * (a + b * X)^(n - 1) * E), X); rtol = 1e-10)
+    # not without a polynomial or the exponential, or for an integer power
+    @test S._expand_power_times_exp(S._s((a + b * X)^n * E)) === nothing
+    @test S._expand_power_times_exp(S._s(X * (a + b * X)^n)) === nothing
+    @test S._expand_power_times_exp(S._s(X * E / (a + b * X))) === nothing
+    # 8.6 #179, #180, #188, #191
+    for u in ((c + d * X)^m * Γ(Sym(3), a + b * X), (c + d * X)^m * Γ(Sym(2), a + b * X),
+            (c + d * X)^4 * Γ(n, a + b * X), (c + d * X) * Γ(n, a + b * X))
+        r = S.integrate(u, X; timeout = 120)
+        @test r !== nothing && S._verify(r, S._s(u))
+    end
+    # the value of a definite integral
+    u = S._s((2 + 3X)^2 * Γ(Sym(5 // 2), 1 + 2X))
+    r = S.integrate(u, X; timeout = 120)
+    h = 1.9 / 2000
+    @test r !== nothing && isapprox(S._value_at(r, X, 2.0 + 0im) - S._value_at(r, X, 0.1 + 0im),
+        h * sum(S._value_at(u, X, 0.1 + (k - 0.5) * h + 0im) for k in 1:2000); rtol = 1e-5)
+end
+
 @testset "a square root of a quadratic mixed in a denominator" begin
     X = S.X
     @syms a b
