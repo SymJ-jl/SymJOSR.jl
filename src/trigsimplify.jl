@@ -88,7 +88,7 @@ function _trig_simplify_rules()
                     m[:u] * (a * H(v)^2 / G(v)^mm)^p : m[:u] * ((a + b * G(v)^(mm + n)) / G(v)^mm)^p
             end)
     end
-    [(SymJ.pattern(pat(p)), f) for (p, f) in rs]
+    [SymJ.rule(SymJ.pattern(pat(p)) => _ts_try(f)) for (p, f) in rs]
 end
 const _TSR = Ref{Any}(nothing)
 _ts_rules() = _TSR[] === nothing ? (_TSR[] = _trig_simplify_rules()) : _TSR[]
@@ -103,12 +103,21 @@ _has_trig(u) = u isa Sym && ((u.kind == SymJ.FN && u.name in _TRIG) || any(_has_
 _has_trig_of(e::Sym, v) = (e.kind == SymJ.FN && e.name in _TRIG && isequal(e.args[1], v)) ||
     any(a -> _has_trig_of(a, v), e.args) || any(a -> _has_trig_of(a, v), e.exps)
 _has_trig_of(e, v) = false
+# One match m of a rule with right side f: its value, or nothing, and the next match is
+# tried. The matches are not listed first (eachmatch): sin(z)^2 v + u + w has 32,764 for a
+# sum of 14 terms, and SymJ compares each with all before it, 40 s with no deadline check
+# (4.2.3.1 #455).
+_ts_try(f) = function (m)
+    _check_deadline()
+    b = Dict{Symbol,Sym}(k => _s(v) for (k, v) in m)
+    haskey(b, :v) && any(k -> haskey(b, k) && _has_trig_of(b[k], b[:v]), (:a, :b, :c)) && return nothing
+    w = try f(b) catch err; err isa KeyError ? nothing : rethrow() end
+    w === nothing ? nothing : _s(w)
+end
 function _trig_simplify_aux(u::Sym)
-    for (p, f) in _ts_rules(), m in eachmatch(p, u)
-        b = Dict{Symbol,Sym}(k => _s(v) for (k, v) in m)
-        haskey(b, :v) && any(k -> haskey(b, k) && _has_trig_of(b[k], b[:v]), (:a, :b, :c)) && continue
-        w = try f(b) catch err; err isa KeyError ? nothing : rethrow() end
-        w === nothing || return _s(w)
+    for r in _ts_rules()
+        w = r(u)
+        w === nothing || return w
     end
     u
 end
