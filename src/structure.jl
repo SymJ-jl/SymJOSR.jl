@@ -1272,7 +1272,33 @@ FUNCS["RationalFunctionExpand"] = function (u, x)
     v = _expand_integrand(u)
     v.kind == SymJ.ADD && return v
     w = _split_even_binomial(u)
+    w === nothing || return w
+    w = _split_binomial_by_power(u)
     w === nothing ? v : w
+end
+# N/(a + b x^n) times symbolic powers of linears, (e + f x)^p, over the binomial's roots, as
+# RUBI's ExpandBinomial: with q = Rt[-a/b, n] the roots are r = (-1)^(2k/n) q and the
+# coefficient of 1/(x - r) is N(r)/(n b r^(n-1)) = -r N(r)/(n a). Each (e + f x)^p/(x - r) is a
+# ₂F₁, with x^m too an AppellF1 (1.3.2 #163-#172). Not for a rational p: (c + d x)^(1/2) has
+# its own substitutions. The sum, or nothing.
+function _split_binomial_by_power(u::Sym)
+    ps = filter(f -> has(f, X) && !_is_rational_in_x(f), _factors(u))
+    (!isempty(ps) && all(f -> f.kind == SymJ.POW && !has(f.args[2], X) &&
+        !_isrational(f.args[2]) && _linear_in(f.args[1], X), ps)) || return nothing
+    rest = prod(ps)
+    nu, de = SymJ.numer_denom(_s(u / rest))
+    cs, cn = _coeffs(de, X), _coeffs(nu, X)
+    (cs === nothing || cn === nothing) && return nothing
+    n = length(cs) - 1
+    (n >= 2 && length(cn) <= n && !iszero(cs[1]) && all(iszero, cs[2:n])) || return nothing
+    a, b = cs[1], cs[n+1]
+    q = FUNCS["Rt"](-a / b, n)
+    # r^j for the k-th root, with q^n = -a/b
+    rpow(k, j) = Sym(-1)^Sym(mod(2k * j, 2n) // n) * (j >= n ? -a / b * q^(j - n) : q^j)
+    sum(1:n) do k
+        c = sum(cn[j+1] * rpow(k, j + 1) for j in 0:length(cn)-1)
+        -c / (n * a) / (X - rpow(k, 1)) * rest
+    end
 end
 
 # Mathematica evaluates an active trig function of a product with the factor I (Sin[I w] =
