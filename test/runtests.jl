@@ -1764,3 +1764,29 @@ end
         @test r !== nothing && S._verify(r, S._s(u))
     end
 end
+
+@testset "rational functions over roots: polynomials in u over a + b u^n, sums of two cubes" begin
+    X, F = S.X, S.FUNCS
+    @syms a b c
+    same(v, w) = all(z -> isapprox(S._value_at(S._s(v), X, z), S._value_at(S._s(w), X, z); rtol = 1e-10),
+                     (0.43 + 0.29im, 0.71 - 0.13im, -1.3 + 0.4im))
+    # 9.3-M#58's expansion
+    w = (X - 1) / (2 - X^4)
+    v = F["ExpandOverRoots"](w, X)
+    @test length(S._terms(v)) == 4 && same(v, w)
+    @test isequal(F["ExpandOverRoots"](S._s(X / (2 - X^2)), X), F["ExpandIntegrand"](S._s(X / (2 - X^2)), X))
+    # 1.3.3 #14's, for x^m times a polynomial, m from -2 to 4 and above the denominator's degree
+    Q = 27a^3 + 27a^2 * b * X^2 + 27a^2 * c * X^3 + 9a * b^2 * X^4 + b^3 * X^6
+    for u in (X^4, X^3, X^2, X, Sym(1), 1 / X, 1 / (2X^2), (1 + X) / X^2, X^7)
+        @test same(F["ExpandOverCubes"](u, Q, X), u / Q)
+    end
+    # 1.3.1 #387, #391, #136, #140, #141
+    for u in (X^2 / (2 - (1 + X^2)^4), (1 - X^2) / (a + b * (1 - X^2)^4), X^4 / Q, 1 / Q, 1 / (X * Q))
+        r = S.integrate(u, X; timeout = 120)
+        @test r !== nothing && S._verify(r, S._s(u))
+    end
+    # c = 0: a cube of a binomial, not this rule's
+    u = 1 / (1 + 3X^2 + 3X^4 + X^6)
+    r = S.integrate(u, X; timeout = 120)
+    @test r !== nothing && S._verify(r, S._s(u))
+end
