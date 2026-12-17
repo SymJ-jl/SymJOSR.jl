@@ -1107,6 +1107,17 @@ end
     end
 end
 
+@testset "TrigSimplify: matches tried one at a time, under the deadline" begin
+    X = S.X
+    TS = S.FUNCS["TrigSimplify"]
+    # sin(z)^2 v + u + w has 32,764 matches for such a sum (4.2.3.1 #455: 40 s, listed first)
+    cs = [Sym(Symbol(:k, i)) for i in 1:13]
+    u = cs[1] * sin(X)^2 + sum(cs[i] * X^i for i in 2:13) + sin(X)
+    @test (@elapsed @test isequal(TS(u), u)) < 20
+    st = S._new_call(S.load_rules(), nothing, -1.0)
+    @test_throws S.TimedOut Base.ScopedValues.with(() -> TS(u), S._CALL => st)
+end
+
 @testset "TrigSimplify, InertTrigQ; 4.7.5's tan(v/2) substitution" begin
     X = S.X
     @syms a b
