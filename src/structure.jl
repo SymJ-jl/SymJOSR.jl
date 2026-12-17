@@ -1227,6 +1227,45 @@ end
 # ---- small RUBI and Mathematica utilities that some rules use (the rules were skipped
 # without them)
 
+# A literal power (b_. S)^(n/2), n odd and |n| > 1, S = x or a trig function: SymJ keeps
+# (b S)^(3/2) as b S sqrt(b S), so the 23 rules with one (1.1.2.2 #19, 4.1.3.1 #29, ...)
+# match only for b = 1. Such a rule is loaded a second time for S^t sqrt(b S) (t = 1 for
+# 3/2), with b^t, a constant outside the integral, divided out of its result. 4.1.3.1 #30
+# gives (-cos(v))^(3/2) for #29 (4.2.3.1 #443, #444, #447, #448). The rule, or nothing.
+function _split_power_rule(r)
+    found = Ref{Any}(nothing)
+    half(e) = e isa AbstractVector && length(e) == 3 && e[1] == "Multiply" && e[2] isa Integer && isodd(e[2]) &&
+              abs(e[2]) > 1 && e[3] == Any["Power", 2, -1]
+    base(e) = e isa AbstractVector && length(e) == 3 && e[1] == "Multiply" && e[2] isa AbstractString && endswith(e[2], ".")
+    function split(e, sgn)
+        (e isa AbstractVector && found[] === nothing) || return e
+        if length(e) == 3 && e[1] == "Power"
+            if half(e[3]) && base(e[2])
+                b, S, t = chop(e[2][2]), e[2][3], div(e[3][2], 2)
+                found[] = (b, sgn * t)
+                return Any["Multiply", t == 1 ? S : Any["Power", S, t],
+                    Any["Power", Any["Multiply", b * "_", S], Any["Multiply", sign(t), Any["Power", 2, -1]]]]
+            end
+            e[3] == -1 && return Any["Power", split(e[2], -sgn), -1]
+            return e
+        end
+        e[1] == "Multiply" || return e
+        as = Any["Multiply"]
+        for a in e[2:end]
+            w = split(a, sgn)
+            w !== a && w isa AbstractVector && w[1] == "Multiply" ? append!(as, w[2:end]) : push!(as, w)
+        end
+        as
+    end
+    p = r["pattern"]
+    (p isa AbstractVector && length(p) == 3 && p[1] == "Int") || return nothing
+    q = split(p[2], 1)
+    found[] === nothing && return nothing
+    b, t = found[]
+    merge(Dict{String,Any}(r), Dict{String,Any}("pattern" => Any["Int", q, p[3]],
+        "result" => Any["Multiply", Any["Power", b, -t], r["result"]]))
+end
+
 # 2.3 #30, F^(a_. + b_. v_) with v a power of a linear function written out: Mathematica
 # tries the whole exponent as v (a = 0, b = 1), SymJ's matcher doesn't for a sum. So the
 # rule is for F^v_ here, without a and b.

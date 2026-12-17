@@ -911,7 +911,8 @@ end
     @test occursin("*~!b)^(3/2)", string(P(Any["Power", bsin, Any["Multiply", 3, Any["Power", 2, -1]]])))
     R = S.load_rules()
     # 4.1.3.1 #29, (A + B sin)/((b sin)^(3/2) sqrt(c + d sin)), now matches (EllipticE)
-    r29 = only(filter(r -> occursin("4.1.3.1-", r.file) && r.id == 29, R.rules))
+    # (the first of two: the second is for sin(x) sqrt(b sin(x)), see _split_power_rule)
+    r29 = first(filter(r -> occursin("4.1.3.1-", r.file) && r.id == 29, R.rules))
     st = S._new_call(R, nothing, 60.0)
     w = Base.ScopedValues.with(S._CALL => st) do
         r29.rule((sin(X) + 1) / (sqrt(a + b * sin(X)) * sin(X)^(3//2)))
@@ -1835,6 +1836,34 @@ end
         r = S.integrate(u, X; timeout = 120)
         @test r !== nothing && S._verify(r, S._s(u))
     end
+end
+
+@testset "rules with a literal (b S)^(3/2), S = x or a trig function" begin
+    X = S.X
+    half(n) = Any["Multiply", n, Any["Power", 2, -1]]
+    cosine = Any["cos", Any["Multiply", "f.", "x_"]]
+    rule(p) = Dict{String,Any}("id" => 1, "pattern" => Any["Int", p, "x_symbol"], "constraints" => Any[], "result" => "b")
+    power(n) = Any["Power", Any["Multiply", "b.", cosine], half(n)]
+    root = Any["Power", Any["Multiply", "b_", cosine], half(1)]
+    r = S._split_power_rule(rule(Any["Multiply", "u_", power(3)]))
+    @test r["pattern"][2] == Any["Multiply", "u_", cosine, root] && r["result"] == Any["Multiply", Any["Power", "b", -1], "b"]
+    r = S._split_power_rule(rule(Any["Multiply", "u_", Any["Power", power(5), -1]]))
+    @test r["pattern"][2] == Any["Multiply", "u_", Any["Power", Any["Multiply", Any["Power", cosine, 2], root], -1]]
+    @test r["result"] == Any["Multiply", Any["Power", "b", 2], "b"]
+    # not for a symbolic power, sqrt(b S), or S^(3/2) alone
+    @test S._split_power_rule(rule(Any["Power", Any["Multiply", "b.", cosine], "m_"])) === nothing
+    @test S._split_power_rule(rule(power(1))) === nothing
+    @test S._split_power_rule(rule(Any["Power", cosine, half(3)])) === nothing
+    # 4.2.3.1 #443, #444, #447, #448 timed out, and with symbols
+    @syms b c d
+    for (p, q) in ((2, -3), (-2, -3), (-3, 2), (-3, -2))
+        u = (1 + cos(c + d * X)) / (cos(c + d * X)^(3 // 2) * sqrt(p + q * cos(c + d * X)))
+        w = S.integrate(u, X; timeout = 120)
+        @test w !== nothing && S._verify(w, S._s(u))
+    end
+    u = (1 + sin(X)) / ((b * sin(X))^(3 // 2) * sqrt(-2 + 3sin(X)))
+    w = S.integrate(u, X; timeout = 120)
+    @test w !== nothing && S._verify(w, S._s(u))
 end
 
 @testset "a square root of a quadratic mixed in a denominator" begin
