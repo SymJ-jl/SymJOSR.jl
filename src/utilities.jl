@@ -90,6 +90,8 @@ FUNCS["DeactivateTrig"] = (u, x = nothing) -> _s(u)
 FUNCS["Numerator"] = u -> numerator(_s(u))
 FUNCS["Denominator"] = u -> denominator(_s(u))
 function _simplify_integrand(u)
+    v = _join_linear_powers(u)
+    v === nothing || return v
     w = _simplify_integrand1(u)
     # the trig functions of v + k π/2 as functions of v, when that is simpler: otherwise
     # DeactivateTrig's forms are kept (always unshifting made 4.2.9 #8's tan(x/2) trials
@@ -202,6 +204,66 @@ function _perfect_power(b::Sym, x::Sym)
     f = try SymJ.with_time_limit(() -> factor(b), 1.0) catch err
         (err isa SymJ.TimeLimitExceeded || err isa ErrorException) || rethrow(); return nothing end
     leafcount(f) < leafcount(b) ? f : nothing
+end
+# g l^n for a polynomial v in x that is one, written out or not, with l linear in x and
+# n >= 2: (g, l, n); else nothing
+function _linear_power(v::Sym, x::Sym = X)
+    has(v, x) || return nothing
+    cs = _coeffs(v, x)
+    (cs === nothing || length(cs) < 3) && return nothing
+    n = length(cs) - 1
+    # (a + b x)^n has 2 n c[n] c[n-2] = (n - 1) c[n-1]^2: most polynomials stop here
+    iszero(expand(2n * cs[n+1] * cs[n-1] - (n - 1) * cs[n]^2)) || return nothing
+    if v.kind == SymJ.ADD
+        v = _perfect_power(v, x)
+        v === nothing && return nothing
+    end
+    fs = filter(t -> has(t, x), _factors(v))
+    length(fs) == 1 || return nothing
+    t = only(fs)
+    if t.kind == SymJ.ADD                          # c (a + b x + ...) with c outside
+        w = _linear_power(t, x)
+        return w === nothing ? nothing : (_s(v / t * w[1]), w[2], w[3])
+    end
+    (t.kind == SymJ.POW && _isinteger(t.args[2]) && _linear_in(t.args[1], x)) || return nothing
+    (_s(v / t), t.args[1], t.args[2])
+end
+# RUBI's 2.3 rules for F^(a + b v) and u^m F^(c v), v (u) a power of a linear function that is
+# written out. Its sources don't define these; this is what the rules need of them.
+FUNCS["PowerOfLinearQ"] = (v, x) -> _linear_in(_s(v), _s(x)) || _linear_power(_s(v), _s(x)) !== nothing
+FUNCS["NormalizePowerOfLinear"] = function (v, x)
+    p = _linear_power(_s(v), _s(x))
+    p === nothing ? _s(v) : _s(p[1] * p[2]^p[3])
+end
+# already (a + b x)^m, up to a constant factor (the rule's b_.)
+FUNCS["PowerOfLinearMatchQ"] = function (v, x)
+    x = _s(x)
+    fs = filter(t -> has(t, x), _factors(_s(v)))
+    length(fs) == 1 || return false
+    t = only(fs)
+    _linear_in(t, x) || (t.kind == SymJ.POW && _linear_in(t.args[1], x) && !has(t.args[2], x))
+end
+# l^m (g l^n)^p with g l^n written out is g^p l^(m + n p), l linear, m and p integers:
+# Mathematica's Simplify finds it, as in 1/((d + e x)^2 (c d^2 + 2 c d e x + c e^2 x^2))
+# (1.2.1.2 #1005), and no rule of RUBI's load order does it for an integer p
+function _join_linear_powers(u::Sym)
+    u.kind == SymJ.MUL || return nothing
+    fs = filter(t -> has(t, X), _factors(u))
+    length(fs) >= 2 || return nothing
+    bs = [t.kind == SymJ.POW ? (t.args[1], t.args[2]) : (t, SymJ.ONE) for t in fs]
+    any(((l, m),) -> _isinteger(m) && _linear_in(l, X), bs) || return nothing
+    for (i, (b, e)) in enumerate(bs)
+        (b.kind == SymJ.ADD && _isinteger(e) && !_linear_in(b, X)) || continue
+        p = _linear_power(b, X)
+        p === nothing && continue
+        for (j, (l, m)) in enumerate(bs)
+            (i != j && _isinteger(m) && _linear_in(l, X)) || continue
+            r = cancel(p[2] / l)
+            has(r, X) && continue
+            return _s(u / fs[i] / fs[j] * cancel(p[1] * r^p[3])^e * l^(m + e * p[3]))
+        end
+    end
+    nothing
 end
 # Trig functions of v + k π/2 as functions of v, when v is the argument of another trig
 # function of u and they are not in a sum: DeactivateTrig writes cos(x) as sin(x + π/2),

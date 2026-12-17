@@ -285,7 +285,7 @@ function load_rules(; files = nothing, reload::Bool = false)
             g = get(HOST_GUARDS, (f, r["id"]), nothing)
             g === nothing || (r = merge(Dict{String,Any}(r), Dict{String,Any}("constraints" => vcat(g, r["constraints"]))))
             x = try
-                _mkrule(f, _over_roots_rule(_active_trig_rule(r)))
+                _mkrule(f, _whole_exponent_rule(_over_roots_rule(_active_trig_rule(r))))
             catch err
                 err isa InterruptException && rethrow()
                 msg = err isa OSRError ? err.msg : sprint(showerror, err)
