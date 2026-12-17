@@ -1274,7 +1274,24 @@ FUNCS["RationalFunctionExpand"] = function (u, x)
     w = _split_even_binomial(u)
     w === nothing || return w
     w = _split_binomial_by_power(u)
+    w === nothing || return w
+    w = _split_quadratic_by_function(u)
     w === nothing ? v : w
+end
+# f(x) N/(a + b x + c x^2), f transcendental in x and b nonzero: RUBI's RationalFunctionExpand
+# expands the rational factors on their own, here over the quadratic's two roots, and each
+# f(x)/(x - r) has a rule (sin(a + b x)/(c + d x + e x^2), 4.7.7 #32; atanh(d + e x) over a
+# quadratic, 7.3.5 #61). The sum, or nothing.
+function _split_quadratic_by_function(u::Sym)
+    fs = filter(f -> has(f, X), _factors(u))
+    rs = filter(_is_rational_in_x, fs)
+    (isempty(rs) || length(rs) == length(fs)) && return nothing
+    all(f -> _is_rational_in_x(f) || _transcendental_in_x(f), fs) || return nothing
+    r = _s(prod(rs))
+    cs = _coeffs(SymJ.numer_denom(r)[2], X)
+    (cs !== nothing && length(cs) == 3 && !iszero(cs[2])) || return nothing
+    w = FUNCS["ExpandIntegrand"](_s(u / r), r, X)
+    w.kind == SymJ.ADD ? w : nothing
 end
 # N/(a + b x^n), n ≥ 2 and N of degree less than n, over the binomial's roots, as RUBI's
 # ExpandBinomial: with q = Rt[-a/b, n] the roots are r = (-1)^(2k/n) q and the coefficient of
