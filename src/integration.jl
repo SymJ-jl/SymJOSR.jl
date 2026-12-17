@@ -729,7 +729,7 @@ function _int(u::Sym, depth::Int)
     # no rule integrates u: remembered for the rest of this integration, unless a cycle
     # back to an integrand above u (one being integrated when u was reached) cut a branch
     cand === nothing || (st.partial[u] = _s(cand))
-    if isequal(v, u) && (w = @something(_frac_power_int(u, depth), _root_denominator_int(u, depth), Some(nothing))) !== nothing
+    if isequal(v, u) && (w = @something(_frac_power_int(u, depth), _root_denominator_int(u, depth), _mixed_root_int(u, depth), Some(nothing))) !== nothing
         st.trace === nothing && (st.done[u] = w)
         return w
     end

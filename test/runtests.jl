@@ -1836,3 +1836,35 @@ end
         @test r !== nothing && S._verify(r, S._s(u))
     end
 end
+
+@testset "a square root of a quadratic mixed in a denominator" begin
+    X = S.X
+    @syms a b
+    val(v, z) = S._value_at(S._s(v), X, complex(z))
+    # F(hi) - F(lo) is the integral: the derivative alone does not show a jump
+    function same_integral(u, w, lo, hi; n = 4000)
+        h = (hi - lo) / n
+        isapprox(val(w, hi) - val(w, lo), h * sum(val(u, lo + (k - 0.5) * h) for k in 1:n); atol = 1e-5)
+    end
+    q, r = sqrt(1 - X^2), sqrt(1 + X^2)
+    # 1.3.2 #598, #650, #669, #671, #725, #858, #882, Charlwood #4, #12
+    for (u, lo, hi) in ((1 / (X + sqrt(3 - 2X - X^2))^3, 0.3, 0.95), ((-1 + X + X^2) / (1 + X + r), -1.1, 0.9),
+            (1 / ((-5 - 4X) * q + 3 * (1 - X^2)), -0.5, 0.9), ((-1 + q) / q / (2 + X - 2q)^2, 0.2, 0.9),
+            (X / (-X + sqrt(2X - X^2)), 1.2, 1.9), (-(X + 2r) / (X + X^3 + r), -0.3, 2.0), (1 / (1 / X + q), -0.9, 0.8),
+            (log(1 + X * r), -0.5, 2.0), (atan(X + q), -0.8, 0.9))
+        w = S.integrate(u, X; timeout = 120)
+        @test w !== nothing && S._verify(w, S._s(u))
+        @test w !== nothing && same_integral(S._s(u), w, lo, hi)
+    end
+    parts(u) = S._mixed_root_parts(S._s(u))
+    regular(u) = S._conjugate_is_regular(parts(u)[3:6]...)
+    @test regular(1 / (1 / X + q)) && regular(X / (-X + sqrt(2X - X^2)))
+    @test !regular(1 / (1 + X + r)) && !regular(1 / (X + sqrt(3 - 2X - X^2)))      # a false zero at 0, at (√7 - 1)/2
+    @test !regular(1 / (a + X + r))                                                # can't be told
+    @test parts(1 / (X * r)) === nothing && parts(1 / (X + sqrt(1 + X^4))) === nothing && parts(X + r) === nothing
+    # with a symbol: whatever is found has the right derivative
+    for u in (1 / (a + X + r), X / (a * X + r))
+        w = S.integrate(u, X; timeout = 120)
+        @test w === nothing || S._verify(w, S._s(u))
+    end
+end
