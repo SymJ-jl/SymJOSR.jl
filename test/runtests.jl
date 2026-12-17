@@ -1790,3 +1790,22 @@ end
     r = S.integrate(u, X; timeout = 120)
     @test r !== nothing && S._verify(r, S._s(u))
 end
+
+@testset "f(x)/(a + b x + c x^2) over the quadratic's roots, f transcendental" begin
+    X, F = S.X, S.FUNCS
+    @syms a b c d e
+    q = a + b * X + c * X^2
+    w = S._s(sin(d + e * X) / q)
+    v = F["RationalFunctionExpand"](w, X)
+    @test length(S._terms(v)) == 2
+    @test all(z -> isapprox(S._value_at(v, X, z), S._value_at(w, X, z); rtol = 1e-10), (0.43 + 0.29im, -1.3 + 0.4im))
+    # not without a function, with a root, or for a + c x^2
+    @test S._split_quadratic_by_function(S._s(1 / q)) === nothing
+    @test S._split_quadratic_by_function(S._s(sin(X) * sqrt(X) / q)) === nothing
+    @test S._split_quadratic_by_function(S._s(sin(X) / (a + c * X^2))) === nothing
+    # 4.7.7 #32, 6.2.5 #336, 5.4.1 #113, 7.3.4 #510, 7.3.5 #61
+    for u in (sin(d + e * X) / q, cosh(d + e * X) / q, acot(d + e * X) / q, atanh(X) / q, atanh(d + e * X) / q)
+        r = S.integrate(u, X; timeout = 120)
+        @test r !== nothing && S._verify(r, S._s(u))
+    end
+end
