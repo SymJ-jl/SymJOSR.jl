@@ -1765,6 +1765,33 @@ end
     end
 end
 
+@testset "powers of a linear function, written out" begin
+    X, F = S.X, S.FUNCS
+    @syms a b c d e
+    v = a^3 + 3a^2 * b * X + 3a * b^2 * X^2 + b^3 * X^3
+    q = c * d^2 + 2c * d * e * X + c * e^2 * X^2
+    @test F["PowerOfLinearQ"](v, X) && !F["PowerOfLinearMatchQ"](v, X)
+    @test isequal(F["NormalizePowerOfLinear"](v, X), S._s((a + b * X)^3))
+    @test F["PowerOfLinearMatchQ"](2 * (a + b * X)^3, X)
+    @test F["PowerOfLinearQ"](a + b * X, X) && F["PowerOfLinearMatchQ"](a + b * X, X)
+    @test !F["PowerOfLinearQ"](v + 1, X) && !F["PowerOfLinearQ"](1 + X + X^2, X)
+    @test isequal(S._join_linear_powers(S._s(1 / ((d + e * X)^2 * q))), S._s(1 / (c * (d + e * X)^4)))
+    @test S._join_linear_powers(S._s(1 / ((d + a * X)^2 * q))) === nothing
+    # the whole exponent only in the rule for F^(a + b v): a + b F^v elsewhere is kept
+    r = Dict{String,Any}("pattern" => Any["Power", Any["Add", "a.", Any["Multiply", "b.", Any["Power", "F_", "v_"]]], "p."],
+        "constraints" => Any[Any["PowerOfLinearMatchQ", "u", "x"]], "result" => Any["Add", "a", Any["Multiply", "b", "u"]])
+    @test S._whole_exponent_rule(r) === r
+    @syms F0 n
+    u = 1 / ((a + b * (F0^(c + d * X))^n) * (d * X + e))        # RUBI: unintegrable (2.2 #50)
+    r = S.integrate(u, X; timeout = 120)
+    @test r === nothing || S._verify(r, S._s(u))
+    # 1.2.1.2 #1005, #1015, #1028; 2.3 #208, #212
+    for u in (1 / ((d + e * X)^2 * q), 1 / ((d + e * X) * q^2), 1 / ((d + e * X)^2 * q^3), X^4 * exp(v), exp(v))
+        r = S.integrate(u, X; timeout = 120)
+        @test r !== nothing && S._verify(r, S._s(u))
+    end
+end
+
 @testset "rational functions over roots: polynomials in u over a + b u^n, sums of two cubes" begin
     X, F = S.X, S.FUNCS
     @syms a b c

@@ -1227,6 +1227,24 @@ end
 # ---- small RUBI and Mathematica utilities that some rules use (the rules were skipped
 # without them)
 
+# 2.3 #30, F^(a_. + b_. v_) with v a power of a linear function written out: Mathematica
+# tries the whole exponent as v (a = 0, b = 1), SymJ's matcher doesn't for a sum. So the
+# rule is for F^v_ here, without a and b.
+function _whole_exponent(e)
+    e isa AbstractVector || return e
+    e == Any["Add", "a.", Any["Multiply", "b.", "v_"]] && return "v_"
+    e == Any["List", "F", "a", "b"] && return Any["List", "F"]
+    length(e) == 3 && e[1:2] == Any["Add", "a"] && e[3] isa AbstractVector && e[3][1:2] == Any["Multiply", "b"] && return e[3][3]
+    Any[_whole_exponent(a) for a in e]
+end
+# only a rule with that pattern: 2.2's for u^m (a + b (F^(g v))^n)^p also uses PowerOfLinearMatchQ,
+# and its a + b (...) has to stay
+_is_whole_exponent_rule(r) = _has_head(r["constraints"], "PowerOfLinearMatchQ") &&
+    _contains(r["pattern"], Any["Power", "F_", Any["Add", "a.", Any["Multiply", "b.", "v_"]]])
+_contains(e, s) = e == s || (e isa AbstractVector && any(a -> _contains(a, s), e))
+_whole_exponent_rule(r) = !_is_whole_exponent_rule(r) ? r :
+    merge(Dict{String,Any}(r), Dict{String,Any}(k => _whole_exponent(r[k]) for k in ("pattern", "constraints", "result")))
+
 # Atan2[x, y]: Mathematica's ArcTan[x, y], the angle of the point (x, y), as 2 ArcTan[y/(
 # Sqrt[x^2 + y^2] + x)]: right off the negative x axis (4.1.5, 4.1.6: a cos + b sin =
 # Sqrt[a^2 + b^2] cos(v - ArcTan[a, b]))
