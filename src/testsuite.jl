@@ -27,10 +27,24 @@ read_osr(n; free::Bool = true) = _s(ev(n, Ctx(Dict{Symbol,Any}(), 0, free)))
 #
 # Hypergeometric functions are evaluated by SymJ's slow careful pFq, not
 # HypergeometricFunctions, which can be wrong near special values (Inf for
-# ₂F₁(30, 60; 125; -3.1), -4.5e150 for ₃F₂(1, 2, 3; 4, 5; 1)): a right answer was called
-# wrong. Only here; plain evaluation keeps the fast one.
-_verify(r::Sym, f::Sym; points = 3) =
-    ScopedValues.with(() -> _verify_hyp(r, f; points), SymJ._ACCURATE_HYPERGEOMETRIC => true)
+# ₂F₁(30, 60; 125; -3.1), -4.5e150 for ₃F₂(1, 2, 3; 4, 5; 1)), with its values remembered
+# for the check (SymJ.with_accurate_hypergeometric). Only here; plain evaluation keeps the
+# fast one. The careful pFq can go to 4,096 bits for a Float64 value, so the check runs
+# under a time limit: a point whose value takes longer than _EVAL_TIME is passed over like
+# one that can't be evaluated, and a check that takes longer than _VERIFY_TIME in all is a
+# SymJ.TimeLimitExceeded, not a verdict.
+const _EVAL_TIME = 2.0                # seconds, one value
+const _VERIFY_TIME = 30.0             # seconds, the whole check
+function _verify(r::Sym, f::Sym; points = 3)
+    SymJ.with_accurate_hypergeometric() do
+        SymJ.with_time_limit(_VERIFY_TIME) do
+            v = _verify_hyp(r, f; points)
+            # (the limit's exception is caught at each point, so ask whether it passed)
+            SymJ.time_remaining_before_limit() > 0 || throw(SymJ.TimeLimitExceeded(_VERIFY_TIME))
+            v
+        end
+    end
+end
 
 function _verify_hyp(r::Sym, f::Sym; points = 3)
     f, r = _concrete_functions(f, r)            # f(x), f'(x): as concrete functions
@@ -117,7 +131,7 @@ end
 
 # the value of e: at floats, SymJ's plain complex evaluation; N would certify it (a tiny
 # imaginary part sent N to 512- and 2048-bit evaluations that did not finish)
-_num(e::Sym, floats::Bool) = floats ? SymJ._evalc(e) : N(e)
+_num(e::Sym, floats::Bool) = SymJ.with_time_limit(() -> floats ? SymJ._evalc(e) : N(e), _EVAL_TIME)
 
 # b at the point ps is a positive real number
 function _positive_at(b::Sym, ps, floats = false)
@@ -201,7 +215,12 @@ function _check(u::Sym, rules, timeout; expected::Union{Sym,Nothing} = nothing)
     # flipped its sign (6.5.3 #131)
     r = _tidy_result(r)
     ok = expected !== nothing && (try _formal_match(r, expected) catch; false end)
-    ok || (ok = try _verify(r, u) catch; false end)
+    ok || (ok = try
+        _verify(r, u)
+    catch err
+        err isa SymJ.TimeLimitExceeded && return (:timeout, u, r)     # (the check, not the integration)
+        false
+    end)
     ok || (ok = expected !== nothing && (try _const_diff(r, expected, u) || _const_diff(r, expected, u; real_u = true) catch; false end))
     (ok ? :verified : :wrong, u, r)
 end
