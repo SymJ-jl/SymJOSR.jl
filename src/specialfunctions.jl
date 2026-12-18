@@ -71,12 +71,36 @@ _dF_dm(φ, m) = _symE(φ, m) / (2m * (1 - m)) - _symF(φ, m) / (2m) -
     sin(2φ) / (4 * (1 - m) * sqrt(1 - m * sin(φ)^2))
 _dE_dm(φ, m) = (_symE(φ, m) - _symF(φ, m)) / (2m)
 
+# Shi and Chi, at complex arguments too: SF.expinti has only real methods, so answers with
+# Shi or Chi of a complex argument could not be evaluated (7.1.5 #318, 1/(a + b asinh(d x^2 + i))).
+# By Ein(z) = E1(z) + log z + γ, which is entire: Shi(z) = (Ein(z) - Ein(-z))/2 and
+# Chi(z) = γ + log z - (Ein(z) + Ein(-z))/2 (principal log); for |z| <= 1, where these
+# cancel, by the series. At real arguments as before, Chi(x < 0) complex.
+const _EULER_GAMMA = Base.MathConstants.eulergamma
+_ein(z) = SF.expint(z) + log(z) + _EULER_GAMMA
+# (Shi(z), Chi(z) - γ - log z) for |z| <= 1: the sums of z^n/(n n!) for odd and even n
+function _shi_chi_series(z)
+    t, shi, chi = z, z, zero(z)
+    for n in 2:30                      # z^30/(30 30!) < 1e-33
+        t *= z / n
+        isodd(n) ? (shi += t / n) : (chi += t / n)
+    end
+    shi, chi
+end
+_shi(z::Number) = abs(z) <= 1 ? _shi_chi_series(z)[1] : _shi_far(z)
+_shi_far(x::Real) = x < 0 ? -_shi_far(-x) : (SF.expinti(x) + SF.expint(x)) / 2
+_shi_far(z::Complex) = iszero(imag(z)) ? complex(_shi_far(real(z))) : (_ein(z) - _ein(-z)) / 2
+_chi(x::Real) = x < 0 ? _chi(complex(x)) : abs(x) <= 1 ? _EULER_GAMMA + log(x) + _shi_chi_series(x)[2] :
+    (SF.expinti(x) - SF.expint(x)) / 2
+_chi(z::Complex) = iszero(imag(z)) && real(z) > 0 ? complex(_chi(real(z))) :
+    abs(z) <= 1 ? _EULER_GAMMA + log(z) + _shi_chi_series(z)[2] : _EULER_GAMMA + log(z) - (_ein(z) + _ein(-z)) / 2
+
 function _register_functions()
     reg(name; kw...) = SymJ.register_function!(name; kw...)
     reg(:logint; julia = x -> SF.expinti(log(x)), diff = (args, i) -> 1 / log(args[1]))
     if !haskey(SymJ.FUNCTION_RULES, :sinhint)      # (as SymJ's RischIntegrate extension)
-        reg(:sinhint; julia = x -> (SF.expinti(x) + SF.expint(x)) / 2, diff = (args, i) -> sinh(args[1]) / args[1])
-        reg(:coshint; julia = x -> (SF.expinti(x) - SF.expint(x)) / 2, diff = (args, i) -> cosh(args[1]) / args[1])
+        reg(:sinhint; julia = _shi, diff = (args, i) -> sinh(args[1]) / args[1])
+        reg(:coshint; julia = _chi, diff = (args, i) -> cosh(args[1]) / args[1])
     end
     reg(:EllipticF; julia = _ellF, diff = function (args, i)
         φ, m = args
