@@ -66,8 +66,13 @@ end
 # settle in time stays a disagreement.
 const _EXACT_TIME = 2.0               # seconds
 function _exact_zero(d, qs)
+    # (with the plain pFqs: N raises its precision until the value is certain, and the
+    # careful pFq made it 20–40 times slower, past the limit: 4.1.2.2 #87, where d is
+    # -4.3e-7 in floats near z = 1 and N settles it as 0 in 0.05 s)
     v = try
-        SymJ.with_time_limit(() -> N(subs(d, qs...)), _EXACT_TIME)
+        Base.ScopedValues.with(SymJ._ACCURATE_HYPERGEOMETRIC => false) do
+            SymJ.with_time_limit(() -> N(subs(d, qs...)), _EXACT_TIME)
+        end
     catch err
         err isa InterruptException && rethrow()
         return false
