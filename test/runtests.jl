@@ -221,10 +221,10 @@ end
 
 @testset "Shi and Chi at complex arguments" begin
     # against their series, Shi(z) = Σ z^n/(n n!) over odd n, Chi(z) = γ + log z + the even ones
-    ser(z, odd) = sum(z^n / (n * factorial(big(n))) for n in (odd ? 1 : 2):2:121)
+    series_sum(z, odd) = sum(z^n / (n * factorial(big(n))) for n in (odd ? 1 : 2):2:121)
     for z in (0.5 + 0.7im, -0.5 - 0.7im, 0.3 - 1.2im, -2.0 + 0.1im, 5.0 + 9.0im, 1e-3 + 1e-3im, 3.0im, -0.8 + 0.0im)
         zb = Complex{BigFloat}(z)
-        shi, chi = ser(zb, true), Base.MathConstants.eulergamma + log(zb) + ser(zb, false)
+        shi, chi = series_sum(zb, true), Base.MathConstants.eulergamma + log(zb) + series_sum(zb, false)
         @test abs(S._shi(z) - shi) <= 1e-13 * abs(shi)
         @test abs(S._chi(z) - chi) <= 1e-13 * abs(chi)
     end
