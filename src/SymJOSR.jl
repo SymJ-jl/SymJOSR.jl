@@ -20,6 +20,7 @@ module SymJOSR
 using SymJ
 using SymJ: Sym, subs
 import CodecZlib, Downloads, JSON, Random, Scratch, Tar
+import Base.ScopedValues as ScopedValues
 
 include("fetch.jl")
 include("errata.jl")

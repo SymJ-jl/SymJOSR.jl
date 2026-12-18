@@ -24,7 +24,15 @@ read_osr(n; free::Bool = true) = _s(ev(n, Ctx(Dict{Symbol,Any}(), 0, free)))
 # only ones where the other factors' branches disagree (1.1.3.2 #2989). Those get a last
 # try at any points: SymJ's value on the cut is the one from below, where 1 - z has the
 # argument π as it has in (1 - z)^n (SymJ #341, #343).
-function _verify(r::Sym, f::Sym; points = 3)
+#
+# Hypergeometric functions are evaluated by SymJ's slow careful pFq, not
+# HypergeometricFunctions, which can be wrong near special values (Inf for
+# ₂F₁(30, 60; 125; -3.1), -4.5e150 for ₃F₂(1, 2, 3; 4, 5; 1)): a right answer was called
+# wrong. Only here; plain evaluation keeps the fast one.
+_verify(r::Sym, f::Sym; points = 3) =
+    ScopedValues.with(() -> _verify_hyp(r, f; points), SymJ._ACCURATE_HYPERGEOMETRIC => true)
+
+function _verify_hyp(r::Sym, f::Sym; points = 3)
     f, r = _concrete_functions(f, r)            # f(x), f'(x): as concrete functions
     d = diff(r, X) - f
     syms = sort!(collect(SymJ.free_symbols(d) ∪ SymJ.free_symbols(f) ∪ Set([X])); by = string)

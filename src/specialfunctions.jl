@@ -28,9 +28,11 @@ FUNCS["HypergeometricPFQ"] = function (a, b, z)
     apply_function(:HypergeometricPFQ, Sym[Sym(length(as)), Sym(length(bs)), _s.(as)..., _s.(bs)..., _s(z)])
 end
 _pfq_parts(args) = (p = Int(args[1]); q = Int(args[2]); (args[3:2+p], args[3+p:2+p+q], args[end]))
+# (where an answer is checked, _verify, SymJ's slow careful pFq: HypergeometricFunctions
+# can be wrong near special values)
 function _pfq_value(args...)
     a, b, z = _pfq_parts(args)
-    HF.pFq(Tuple(a), Tuple(b), z)
+    SymJ._ACCURATE_HYPERGEOMETRIC[] ? SymJ.accurate_pFq(Tuple(a), Tuple(b), z) : HF.pFq(Tuple(a), Tuple(b), z)
 end
 
 # ∫₀^φ g(sin²θ, sqrt(1 - m sin²θ)) dθ. The square root is the principal one, as in the
