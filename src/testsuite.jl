@@ -188,6 +188,10 @@ function _check(u::Sym, rules, timeout; expected::Union{Sym,Nothing} = nothing)
         err isa GiveUp || err isa Cycle ? nothing : return (:error, u, sprint(showerror, err)[1:min(end, 200)])
     end
     (r === nothing || _has_int(r)) && return (:unevaluated, u, r)
+    # the answer integrate gives, hyperbolic functions back from trig ones of i w: float
+    # noise in csc(i w + π/2) (0.797 - 3e-17 i) put the base of a sqrt below the cut and
+    # flipped its sign (6.5.3 #131)
+    r = _tidy_result(r)
     ok = expected !== nothing && (try _formal_match(r, expected) catch; false end)
     ok || (ok = try _verify(r, u) catch; false end)
     ok || (ok = expected !== nothing && (try _const_diff(r, expected, u) || _const_diff(r, expected, u; real_u = true) catch; false end))
