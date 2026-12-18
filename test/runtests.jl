@@ -485,6 +485,15 @@ end
     end
 end
 
+@testset "the answer checked is the one integrate gives" begin
+    # raw, it has csc(i(c + d x) + π/2) for sech(c + d x), and floats put a sqrt's base below
+    # its cut (6.5.3 #131): integrate's form, as RUBI's, is checked
+    u = sqrt(a + b * sech(c + d * S.X))
+    st, _, r = S._check(u, S.load_rules(), 30.0)
+    @test st === :verified
+    @test !has(r, Sym(im)) && !occursin("csc", string(r))
+end
+
 @testset "formal check against the expected answer" begin
     X = S.X
     # RUBI's ∫ (c + d x) csch(a + b x): its form fails the numeric check (atanh(exp(a + b x))
