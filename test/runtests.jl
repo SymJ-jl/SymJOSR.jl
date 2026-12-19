@@ -1090,6 +1090,12 @@ end
     @test F["PerfectSquareQ"](Sym(9 // 4)) && !F["PerfectSquareQ"](Sym(2)) && F["PerfectSquareQ"](expand((X + a)^2))
     @test isequal(F["Quotient"](Sym(7), Sym(2)), Sym(3)) && isequal(F["Binomial"](Sym(5), Sym(2)), Sym(10))
     @test isequal(F["Factorial"](Sym(5)), Sym(120))
+    # (a + b x)! stays SymJ's factorial; 8.6 #233 through RUBI's rule for it
+    @test isequal(F["Factorial"](a + b * X), factorial(a + b * X))
+    u = S.read_osr(Any["Multiply", Any["Power", Any["Factorial", Any["Add", "a", Any["Multiply", "b", "x"]]], "n"],
+                       Any["PolyGamma", 0, Any["Add", 1, "a", Any["Multiply", "b", "x"]]]])
+    r = S.integrate(u, X; rules = S.load_rules())
+    @test r !== nothing && has(r, factorial(a + b * X)) && S._verify(r, u)
     @test length(S.load_rules().skipped) < 60
     # 4.7.7 #234, #244, through 4.1.5's rules for (a cos + b sin)^n
     for u in ((a * cos(d * X + c) + b * sin(d * X + c))^(3 // 2), 1 / sqrt(2cos(d * X + c) + 3sin(d * X + c)))
