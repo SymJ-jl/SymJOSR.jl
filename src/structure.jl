@@ -1319,7 +1319,8 @@ end
 FUNCS["PerfectSquareQ"] = _perfect_square
 FUNCS["Quotient"] = (m, n) -> (m = _s(m); n = _s(n); _isrational(m) && _isrational(n)) ? Sym(fld(_rat(m), _rat(n))) : throw(OSRError("Quotient"))
 FUNCS["Binomial"] = (n, k) -> (n = _s(n); k = _s(k); _isinteger(n) && _isinteger(k)) ? Sym(binomial(BigInt(_rat(n)), BigInt(_rat(k)))) : throw(OSRError("Binomial"))
-FUNCS["Factorial"] = n -> (n = _s(n); _isinteger(n) && _rat(n) >= 0) ? Sym(factorial(BigInt(_rat(n)))) : throw(OSRError("Factorial"))
+# (a + b x)! is SymJ's factorial, kept as it is (8.6 #233: RUBI's rule 24 is written with it)
+FUNCS["Factorial"] = n -> (n = _s(n); _isinteger(n) && _rat(n) >= 0) ? Sym(factorial(BigInt(_rat(n)))) : factorial(n)
 FUNCS["Apart"] = (u, x = X) -> (u = _s(u); try apart(u, _s(x)) catch err; err isa InterruptException && rethrow(); _timedout(err) && rethrow(); u end)
 # ExpandExpression[u, x], RationalFunctionExpand[u, x]: our ExpandIntegrand[u, x] (which
 # is RUBI's ExpandExpression in part)

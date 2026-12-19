@@ -18,7 +18,7 @@ const FUNCTION_NAMES = Dict{String,Symbol}(
     "Abs" => :abs, "Sign" => :sign,
     "Erf" => :erf, "Erfc" => :erfc, "Erfi" => :erfi,
     "FresnelS" => :fresnels, "FresnelC" => :fresnelc,
-    "ProductLog" => :lambertw, "Gamma" => :gamma, "LogGamma" => :loggamma, "PolyGamma" => :polygamma,
+    "ProductLog" => :lambertw, "Gamma" => :gamma, "Factorial" => :factorial, "LogGamma" => :loggamma, "PolyGamma" => :polygamma,
     "ExpIntegralEi" => :expinti, "ExpIntegralE" => :expint, "LogIntegral" => :logint,
     "SinIntegral" => :sinint, "CosIntegral" => :cosint,
     "SinhIntegral" => :sinhint, "CoshIntegral" => :coshint,
