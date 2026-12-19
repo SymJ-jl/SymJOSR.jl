@@ -508,6 +508,14 @@ end
     st, _, r = S._check(u, S.load_rules(), 30.0)
     @test st === :verified
     @test !has(r, Sym(im)) && !occursin("csc", string(r))
+    # log(e^x) as x would divide by x - log(e^x) = 0 (3.5 #153): the answer keeps log(e^x),
+    # and matches RUBI's (numerically it is 0/0)
+    L = log(exp(S.X))
+    u = 1 / (S.X * L)
+    r = S.integrate(u, S.X; rules = S.load_rules())
+    @test r isa Sym && has(r, L)
+    e = log(L) / (S.X - L) - log(S.X) / (S.X - L)
+    @test S._check(u, S.load_rules(), 30.0; expected = e)[1] === :verified
 end
 
 @testset "formal check against the expected answer" begin
