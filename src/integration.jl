@@ -794,7 +794,15 @@ _has_int(e::Sym) = (e.kind == SymJ.FN && e.name === :Int) || any(_has_int, e.arg
 # an answer as it is shown: trig functions of v + π/2 and of imaginary arguments back as
 # those of v and hyperbolic ones, and i's multiplied out
 function _tidy_result(v)
-    w = _log_exp(_activate_hyperbolic(_unshift(v)))
+    w = _activate_hyperbolic(_unshift(v))
+    # (log(e^x) as x can make a denominator 0: RUBI's ∫ 1/(x log(e^x)) has
+    # 1/(x - log(e^x)), 3.5 #153; then the answer keeps log(e^x))
+    w = try
+        _log_exp(w)
+    catch err
+        err isa SymJ.DivisionByZero || rethrow()
+        w
+    end
     _has_imaginary(w) ? expand(w) : w
 end
 
