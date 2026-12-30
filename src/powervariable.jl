@@ -1,18 +1,17 @@
 # PowerVariableExpn, PolynomialInQ and PolynomialInSubst, from RUBI's
 # IntegrationUtilityFunctions.m (RuleBasedIntegration/Rubi, MIT License).
 
-# (the parts of an expression, as Mathematica's u[[i]]: _parts, _map_parts, _atomq and
+# (the parts of an expression, as Mathematica's u[[i]]: _parts, _map_parts and
 # _calculusq, in fractional.jl)
-_powerq(u::Sym) = u.kind == SymJ.POW
 
 # ---- PowerVariableExpn[u, m, x]: for m an integer and u = f[(c x)^n] with g = GCD[m, n] > 1,
 # {x^(m/g) f[(c x)^(n/g)], g, c}; else False. (Missing, it kept 9.3 #49 and #50, the
 # substitution t = x^g, from loading.)
 function _pv_degree(u::Sym, m, c, x::Sym)
     has(u, x) || return (m, c)
-    (_atomq(u) || _calculusq(u)) && return false
-    if _powerq(u)
-        b, e = u.args
+    (isatom(u) || _calculusq(u)) && return false
+    if ispow(u)
+        b, e = base_exp(u)
         q = b / x
         if !has(q, x)
             (iszero(m) || (isequal(m, e) && isequal(c, q))) && return (e, q)
@@ -30,8 +29,8 @@ function _pv_degree(u::Sym, m, c, x::Sym)
     lst
 end
 function _pv_subst(u::Sym, m, x::Sym)
-    (!has(u, x) || _atomq(u) || _calculusq(u)) && return u
-    _powerq(u) && !has(u.args[1] / x, x) && return x^(u.args[2] / m)
+    (!has(u, x) || isatom(u) || _calculusq(u)) && return u
+    ispow(u) && !has(powbase(u) / x, x) && return x^(powexp(u) / m)
     _map_parts(p -> _pv_subst(p, m, x), u)
 end
 FUNCS["PowerVariableExpn"] = function (u, m, x)
@@ -47,12 +46,12 @@ end
 # polynomial, in x. (Missing, they kept 9.3 #58 from loading.)
 function _poly_in_q(u::Sym, v::Sym, x::Sym)
     isequal(u, v) && return true
-    _atomq(u) && return !isequal(u, x)
-    if _powerq(u)
-        _powerq(v) && isequal(u.args[1], v.args[1]) && return FUNCS["IGtQ"](u.args[2] / v.args[2], 0)
-        return FUNCS["IGtQ"](u.args[2], 0) && _poly_in_q(u.args[1], v, x)
+    isatom(u) && return !isequal(u, x)
+    if ispow(u)
+        ispow(v) && isequal(powbase(u), powbase(v)) && return FUNCS["IGtQ"](powexp(u) / powexp(v), 0)
+        return FUNCS["IGtQ"](powexp(u), 0) && _poly_in_q(powbase(u), v, x)
     end
-    (u.kind == SymJ.ADD || u.kind == SymJ.MUL) && return all(p -> _poly_in_q(p, v, x), _parts(u))
+    (issum(u) || isprod(u)) && return all(p -> _poly_in_q(p, v, x), _parts(u))
     false
 end
 FUNCS["PolynomialInQ"] = function (u, v, x)
@@ -61,10 +60,10 @@ FUNCS["PolynomialInQ"] = function (u, v, x)
 end
 function _poly_in_subst(u::Sym, v::Sym, x::Sym)
     isequal(u, v) && return x
-    _atomq(u) && return u
-    if _powerq(u)
-        _powerq(v) && isequal(u.args[1], v.args[1]) && return x^(u.args[2] / v.args[2])
-        return _poly_in_subst(u.args[1], v, x)^u.args[2]
+    isatom(u) && return u
+    if ispow(u)
+        ispow(v) && isequal(powbase(u), powbase(v)) && return x^(powexp(u) / powexp(v))
+        return _poly_in_subst(powbase(u), v, x)^powexp(u)
     end
     _map_parts(p -> _poly_in_subst(p, v, x), u)
 end

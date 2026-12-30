@@ -21,6 +21,7 @@ using SymJ
 using SymJ: Sym, subs
 import CodecZlib, Downloads, JSON, Random, Scratch, Tar
 
+include("access.jl")
 include("fetch.jl")
 include("errata.jl")
 include("osr.jl")

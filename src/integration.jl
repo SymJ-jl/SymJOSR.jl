@@ -365,11 +365,11 @@ _inert_int(u) = apply_function(:Int, Sym[u, X])
 # (c^(1/k) x^(q/k)) constant, the substitution #110 makes: u is integrated with T a new
 # symbol, which is then put back. The answer, or nothing.
 function _frac_power_int(u::Sym, depth::Int)
-    u.kind == SymJ.MUL || return _frac_power_inside(u, depth)
+    isprod(u) || return _frac_power_inside(u, depth)
     K = one(Sym)
     v = u
-    for (f, s) in zip(u.args, u.exps)
-        (f.kind == SymJ.MUL && _isrational(s) && !isinteger(_rat(s))) || continue
+    for (f, s) in factorpairs(u)
+        (isprod(f) && _isrational(s) && !isinteger(_rat(s))) || continue
         c = FUNCS["FreeFactors"](f, X)
         (isequal(_s(f / c), X)) || continue        # f = c x
         K *= f^s / X^s
@@ -411,16 +411,16 @@ end
 # (f, c, q, k): f = c x^q (c free of x and not 1, q free of x) the base of a power of u
 # with exponent j/k not an integer, the first found
 function _frac_power_base(e::Sym)
-    ps = e.kind == SymJ.MUL ? zip(e.args, e.exps) : e.kind == SymJ.POW ? ((e.args[1], e.args[2]),) : ()
+    ps = isprod(e) ? factorpairs(e) : ispow(e) ? (base_exp(e),) : ()
     for (f, s) in ps
-        (f.kind == SymJ.MUL && _isrational(s) && !isinteger(_rat(s))) || continue
+        (isprod(f) && _isrational(s) && !isinteger(_rat(s))) || continue
         c = FUNCS["FreeFactors"](f, X)
         r = _s(f / c)
-        q = isequal(r, X) ? SymJ.ONE : (r.kind == SymJ.POW && isequal(r.args[1], X) && !has(r.args[2], X)) ? r.args[2] : nothing
+        q = isequal(r, X) ? SymJ.ONE : (ispow(r) && isequal(powbase(r), X) && !has(powexp(r), X)) ? powexp(r) : nothing
         (q === nothing || isone(c)) && continue
         return (f, c, q, denominator(_rat(s)))
     end
-    for a in e.args
+    for a in subexprs(e)
         a isa Sym || continue
         t = _frac_power_base(a)
         t === nothing || return t
@@ -449,11 +449,10 @@ end
 # partial results, up to 8 rounds; it is taken only if no integral is left, or if those
 # left have zero coefficients (_zero_ints).
 function _int_nodes!(out, e::Sym)
-    if e.kind == SymJ.FN && e.name === :Int
+    if isfn(e, :Int)
         push!(out, e)
     else
-        foreach(a -> _int_nodes!(out, a), e.args)
-        foreach(a -> _int_nodes!(out, a), e.exps)
+        eachchild(a -> _int_nodes!(out, a), e)
     end
     out
 end
@@ -462,7 +461,7 @@ function _fill_partials(v::Sym, st)
     for _ in 1:8
         ps = Pair{Sym,Sym}[]
         for n in _int_nodes!(Sym[], v)
-            p = get(st.partial, n.args[1], nothing)
+            p = get(st.partial, fnargs(n)[1], nothing)
             p === nothing || push!(ps, n => p)
         end
         isempty(ps) && return _zero_ints(v)
@@ -522,17 +521,17 @@ end
 # x u/(s + 1), s the sum of the exponents, or x u log(x) when s = -1 (x u is then
 # piecewise constant); nothing for any other integrand
 function _monomial_int(u::Sym)
-    u.kind == SymJ.MUL || return nothing
+    isprod(u) || return nothing
     s, cx = SymJ.ZERO, false
-    for (a, e) in zip(u.args, u.exps)
+    for (a, e) in factorpairs(u)
         SymJ.has(e, X) && return nothing
         if !isequal(a, X)
-            a.kind == SymJ.MUL && isequal(FUNCS["NonfreeFactors"](a, X), X) || return nothing
+            isprod(a) && isequal(FUNCS["NonfreeFactors"](a, X), X) || return nothing
             cx = true
         end
         s += e
     end
-    cx && any(a -> isequal(a, X), u.args) || return nothing
+    cx && any(a -> isequal(a, X), bases(u)) || return nothing
     _eq(s, -1) ? u * X * log(X) : u * X / (s + 1)
 end
 
@@ -544,14 +543,13 @@ end
 # 9.3 #44) -> (2 e^2 x^n + 2 d e)^2/D -> ..., each round 4 e^2 times the last and the
 # coefficients squared, until e^2048 had SymJ factoring 600-digit integers.
 function _cycle_key(u::Sym)
-    k = u.kind
-    if k == SymJ.MUL
-        return prod((_cycle_key_factor(a, e) for (a, e) in zip(u.args, u.exps) if has(a, X) || has(e, X)); init = SymJ.ONE)
+    if isprod(u)
+        return prod((_cycle_key_factor(a, e) for (a, e) in factorpairs(u) if has(a, X) || has(e, X)); init = SymJ.ONE)
     end
-    k == SymJ.POW && return _cycle_key_factor(u.args[1], u.args[2])
-    k == SymJ.ADD ? _primitive_sum(u) : u
+    ispow(u) && return _cycle_key_factor(powbase(u), powexp(u))
+    issum(u) ? _primitive_sum(u) : u
 end
-_cycle_key_factor(a::Sym, e) = (a.kind == SymJ.ADD && _isinteger(e)) ? _primitive_sum(a)^e : a^e
+_cycle_key_factor(a::Sym, e) = (issum(a) && _isinteger(e)) ? _primitive_sum(a)^e : a^e
 # a sum divided by the gcd of its terms' factors free of x (or itself, when that gcd
 # can't be taken)
 # c can be an argument of gcd: built from symbols and rational numbers by sums, products
@@ -559,15 +557,14 @@ _cycle_key_factor(a::Sym, e) = (a.kind == SymJ.ADD && _isinteger(e)) ? _primitiv
 # numeric coefficients": 680 times in 200 s of searching, ~2 ms each at the search's
 # stack depth); they are skipped first.
 function _gcd_ok(c::Sym)
-    k = c.kind
-    k == SymJ.SYMBOL && return true
-    k == SymJ.NUMBER && return _isrational(c)
-    k == SymJ.POW && return _isinteger(c.args[2]) && _rat(c.args[2]) >= 0 && _gcd_ok(c.args[1])
-    if k == SymJ.MUL
-        all(e -> _isinteger(e) && _rat(e) >= 0, c.exps) || return false
-        return all(_gcd_ok, c.args) && _isrational(Sym(c.num))
+    issym(c) && return true
+    isnum(c) && return _isrational(c)
+    ispow(c) && return _isinteger(powexp(c)) && _rat(powexp(c)) >= 0 && _gcd_ok(powbase(c))
+    if isprod(c)
+        all(e -> _isinteger(e) && _rat(e) >= 0, exps(c)) || return false
+        return all(_gcd_ok, bases(c)) && _isrational(Sym(coef(c)))
     end
-    k == SymJ.ADD && return all(_gcd_ok, c.args) && all(x -> _isrational(Sym(x)), c.coefs) && _isrational(Sym(c.num))
+    issum(c) && return all(_gcd_ok, subexprs(c)) && all(x -> _isrational(Sym(x)), termcoefs(c)) && _isrational(Sym(constterm(c)))
     false
 end
 # A coefficient that is not a polynomial, (a b B - a^2 C)/a, is cancelled first: 1.1.1.7
@@ -610,11 +607,11 @@ end
 # integrand is given to 1.4.1 #74/#75 first.
 const _DEPENDENT_LINEAR = ("1-algebraic/1.4-miscellaneous/1.4.1-Algebraic-function-simplification.json", (74, 75))
 function _dependent_linear(u::Sym)
-    u.kind == SymJ.MUL || return false
+    isprod(u) || return false
     ls = Tuple{Sym,Sym}[]                          # (a, b) of each a + b x with a non-integer power
-    for (f, e) in zip(u.args, u.exps)
-        b, k = f.kind == SymJ.POW ? (f.args[1], f.args[2]) : (f, e)
-        f.kind == SymJ.POW && !isone(e) && continue
+    for (f, e) in factorpairs(u)
+        b, k = ispow(f) ? base_exp(f) : (f, e)
+        ispow(f) && !isone(e) && continue
         (_isinteger(k) || has(k, X) || !has(b, X) || !FUNCS["LinearQ"](b, X)) && continue
         push!(ls, (FUNCS["Coefficient"](b, X, Sym(0)), FUNCS["Coefficient"](b, X, Sym(1))))
     end
@@ -632,7 +629,7 @@ function _int(u::Sym, depth::Int)
     # constant factors outside: Int[a*u] = a*Int[u]. RUBI's results keep them outside
     # (Star[a, Int[u, x]]), so its rules never see one; SymJ's canonical form puts them
     # back in, where rules such as 1.1.3.7 #1 (Pq = a) rewrite the integrand to itself.
-    if u.kind == SymJ.MUL
+    if isprod(u)
         c = FUNCS["FreeFactors"](u, X)
         isone(c) || return c * _int(FUNCS["NonfreeFactors"](u, X), depth)
     end
@@ -789,7 +786,7 @@ function integrate(f, x::Sym; rules::RuleSet = load_rules(), trace::Bool = false
     trace ? (result = v, steps = steps, status = status) : v
 end
 
-_has_int(e::Sym) = (e.kind == SymJ.FN && e.name === :Int) || any(_has_int, e.args) || any(_has_int, e.exps)
+_has_int(e::Sym) = isfn(e, :Int) || anychild(_has_int, e)
 
 # an answer as it is shown: trig functions of v + π/2 and of imaginary arguments back as
 # those of v and hyperbolic ones, and i's multiplied out
@@ -810,10 +807,10 @@ end
 # (RUBI's answers have x where the substitution v = e^x leaves log(e^x))
 function _log_exp(u)
     u isa Sym || return u
-    isempty(u.args) && return u
-    if u.kind == SymJ.FN && u.name === :log && length(u.args) == 1
-        a = u.args[1]
-        a.kind == SymJ.POW && isequal(a.args[1], SymJ.E) && FUNCS["LinearQ"](a.args[2], X) && return a.args[2]
+    isatom(u) && return u
+    if isfn1(u, :log)
+        a = fnarg(u)
+        ispow(a) && isequal(powbase(a), SymJ.E) && FUNCS["LinearQ"](powexp(a), X) && return powexp(a)
     end
-    SymJ._rw_parts(_log_exp, u)
+    mapparts(_log_exp, u)
 end

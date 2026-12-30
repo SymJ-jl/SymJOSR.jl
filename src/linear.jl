@@ -9,14 +9,14 @@ const _PWL_PAIRS = Set([(:atanh, :tanh), (:atanh, :coth), (:acoth, :coth), (:aco
                         (:atan, :tan), (:atan, :cot), (:acot, :cot), (:acot, :tan)])
 function _piecewise_linear(u::Sym, x::Sym)
     _linear_in(u, x) && return true
-    u.kind == SymJ.FN && length(u.args) == 1 || return false
-    w = u.args[1]
-    if u.name === :log
+    isfn1(u) || return false
+    w = fnarg(u)
+    if fnname(u) === :log
         p = FUNCS["NonfreeFactors"](w, x)                     # c F^v
-        p.kind == SymJ.FN && p.name === :exp && length(p.args) == 1 && return _linear_in(p.args[1], x)
-        return p.kind == SymJ.POW && !has(p.args[1], x) && _linear_in(p.args[2], x)
+        isfn1(p, :exp) && return _linear_in(fnarg(p), x)
+        return ispow(p) && !has(powbase(p), x) && _linear_in(powexp(p), x)
     end
-    w.kind == SymJ.FN && length(w.args) == 1 && (u.name, w.name) in _PWL_PAIRS && _linear_in(w.args[1], x)
+    isfn1(w) && (fnname(u), fnname(w)) in _PWL_PAIRS && _linear_in(fnarg(w), x)
 end
 FUNCS["PiecewiseLinearQ"] = (args...) -> begin
     x = _s(args[end])
@@ -25,14 +25,14 @@ end
 
 # MonomialFactor[u, x][[1]]: the degree k of the factor x^k of u (0 when there is none)
 function _monomial_degree(u::Sym, x::Sym)
-    _atomq(u) && return isequal(u, x) ? SymJ.ONE : SymJ.ZERO
-    if u.kind == SymJ.POW
-        b, e = u.args
+    isatom(u) && return isequal(u, x) ? SymJ.ONE : SymJ.ZERO
+    if ispow(u)
+        b, e = base_exp(u)
         _isinteger(e) && return _monomial_degree(b, x) * e
         return isequal(b, x) && !has(e, x) ? e : SymJ.ZERO
     end
-    u.kind == SymJ.MUL && return sum(f -> _monomial_degree(f, x), _factors(u); init = SymJ.ZERO)
-    if u.kind == SymJ.ADD
+    isprod(u) && return sum(f -> _monomial_degree(f, x), _factors(u); init = SymJ.ZERO)
+    if issum(u)
         ds = [_monomial_degree(t, x) for t in _terms(u)]
         all(_isrational, ds) || return SymJ.ZERO
         d = minimum(_rat, ds)
@@ -45,8 +45,8 @@ end
 # their rational coefficients times their common symbolic factors, each to its lower
 # power) and b/g
 function _common_factor(b::Sym, c::Sym)
-    coef_factors(u) = u.kind == SymJ.MUL ? (Sym(u.num), Dict(a => e for (a, e) in zip(u.args, u.exps))) :
-               _isnum(u) ? (u, Dict{Sym,Sym}()) : u.kind == SymJ.POW ? (SymJ.ONE, Dict(u.args[1] => u.args[2])) :
+    coef_factors(u) = isprod(u) ? (Sym(coef(u)), Dict(a => e for (a, e) in factorpairs(u))) :
+               _isnum(u) ? (u, Dict{Sym,Sym}()) : ispow(u) ? (SymJ.ONE, Dict(powbase(u) => powexp(u))) :
                (SymJ.ONE, Dict(u => SymJ.ONE))
     (kb, fb), (kc, fc) = coef_factors(b), coef_factors(c)
     g = (_isrational(kb) && _isrational(kc)) ? Sym(gcd(_rat(kb), _rat(kc))) : SymJ.ONE
@@ -74,12 +74,12 @@ function _function_of_linear(u::Sym, a, b, x::Sym, flag::Bool)
         _eq(b * c0 - a * c1, 0) && return (a / bq, g)
         return (SymJ.ZERO, SymJ.ONE)
     end
-    u.kind == SymJ.POW && !has(u.args[1], x) && return _function_of_linear(log(u.args[1]) * u.args[2], a, b, x, false)
-    u.kind == SymJ.FN && u.name === :exp && length(u.args) == 1 && return _function_of_linear(u.args[1], a, b, x, false)
-    u.kind == SymJ.MUL && !iszero(_monomial_degree(u, x)) && return false
+    ispow(u) && !has(powbase(u), x) && return _function_of_linear(log(powbase(u)) * powexp(u), a, b, x, false)
+    isfn1(u, :exp) && return _function_of_linear(fnarg(u), a, b, x, false)
+    isprod(u) && !iszero(_monomial_degree(u, x)) && return false
     lst = (a, b)
     for p in _parts(u)
-        lst = _function_of_linear(p, lst..., x, u.kind == SymJ.ADD)
+        lst = _function_of_linear(p, lst..., x, issum(u))
         lst === false && return false
     end
     lst
@@ -93,10 +93,10 @@ function _function_of_linear_subst(u::Sym, a, b, x::Sym)
         t = isequal(c1, b) ? SymJ.ONE : c1 / b
         return FUNCS["Coefficient"](u, x, Sym(0)) - a * t + t * x
     end
-    if u.kind == SymJ.POW && !has(u.args[1], x)
-        return exp(SymJ.simplify(_function_of_linear_subst(log(u.args[1]) * u.args[2], a, b, x)))
+    if ispow(u) && !has(powbase(u), x)
+        return exp(SymJ.simplify(_function_of_linear_subst(log(powbase(u)) * powexp(u), a, b, x)))
     end
-    u.kind == SymJ.FN && u.name === :exp && length(u.args) == 1 && return exp(_function_of_linear_subst(u.args[1], a, b, x))
+    isfn1(u, :exp) && return exp(_function_of_linear_subst(fnarg(u), a, b, x))
     _map_parts(p -> _function_of_linear_subst(p, a, b, x), u)
 end
 

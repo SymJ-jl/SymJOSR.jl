@@ -13,8 +13,8 @@ _each(f, u) = u isa AbstractVector ? all(f, u) : f(u)
 function _monomial(u::Sym, x::Sym)
     _free(u, x) && return (u, SymJ.ZERO)
     isequal(u, x) && return (SymJ.ONE, SymJ.ONE)
-    u.kind == SymJ.POW && isequal(u.args[1], x) && _free(u.args[2], x) && return (SymJ.ONE, u.args[2])
-    u.kind == SymJ.MUL || return nothing
+    ispow(u) && isequal(powbase(u), x) && _free(powexp(u), x) && return (SymJ.ONE, powexp(u))
+    isprod(u) || return nothing
     c, w = FUNCS["FreeFactors"](u, x), FUNCS["NonfreeFactors"](u, x)
     isequal(w, u) && return nothing        # no constant factor: not c x^k
     m = _monomial(w, x)
@@ -79,10 +79,10 @@ end
 function _rational_function(u, x)
     u isa Sym || return true
     _free(u, x) && return true
-    u.kind == SymJ.SYMBOL && return true
-    u.kind == SymJ.POW && return _isinteger(u.args[2]) && _rational_function(u.args[1], x)
-    u.kind == SymJ.ADD && return all(t -> _rational_function(t, x), _terms(u))
-    u.kind == SymJ.MUL && return all(t -> _rational_function(t, x), _factors(u))
+    issym(u) && return true
+    ispow(u) && return _isinteger(powexp(u)) && _rational_function(powbase(u), x)
+    issum(u) && return all(t -> _rational_function(t, x), _terms(u))
+    isprod(u) && return all(t -> _rational_function(t, x), _factors(u))
     false
 end
 FUNCS["RationalFunctionQ"] = (u, x) -> _rational_function(u, _s(x))
@@ -166,7 +166,7 @@ FUNCS["PolyGCD"] = _poly_gcd
 _fname(f::Function) = nameof(f)
 _fname(f::SymJ.SymFunction) = f.name
 _fname(f::FuncName) = get(FUNCTION_NAMES, f.name, Symbol(f.name))
-_fname(f::Sym) = f.kind == SymJ.FN ? f.name : nothing
+_fname(f::Sym) = isfn(f) ? fnname(f) : nothing
 _fname(f) = nothing
 
 const _TRIG = (:sin, :cos, :tan, :cot, :sec, :csc)
@@ -181,7 +181,7 @@ function _expand_trig_expand(u, F, v, m, n, x)
     w = expand(SymJ.expand_trig(apply_function(g, Sym[_s(n) * _TAU]))^_s(m))
     w = subs(w, _TAU => _s(v))
     u = _s(u)
-    w.kind == SymJ.ADD ? sum(u * t for t in _terms(w); init = SymJ.ZERO) : u * w
+    issum(w) ? sum(u * t for t in _terms(w); init = SymJ.ZERO) : u * w
 end
 FUNCS["ExpandTrigExpand"] = _expand_trig_expand
 const _HYPERBOLIC = (:sinh, :cosh, :tanh, :coth, :sech, :csch)
@@ -196,14 +196,14 @@ const _INVERSE = (:log, :asin, :acos, :atan, :acot, :asec, :acsc, :asinh, :acosh
     :acoth, :asech, :acsch, :li, :_₂F₁, :appellf1)
 function _inverse_function_free(u, x)
     u isa Sym || return true
-    u.kind == SymJ.FN && u.name in _INVERSE && return !has(u, x)
-    all(a -> _inverse_function_free(a, x), u.args) && all(a -> _inverse_function_free(a, x), u.exps)
+    isfn(u, _INVERSE) && return !has(u, x)
+    allchild(a -> _inverse_function_free(a, x), u)
 end
 FUNCS["InverseFunctionFreeQ"] = (u, x) -> _inverse_function_free(_s(u), _s(x))
 # InverseFunctionQ[u]: u is a log, an inverse trig or hyperbolic function, or a polylog
 FUNCS["InverseFunctionQ"] = function (u)
     v = _s(u)
-    v.kind == SymJ.FN && v.name in _INVERSE && !(v.name in (:_₂F₁, :appellf1))
+    isfn(v, _INVERSE) && !(fnname(v) in (:_₂F₁, :appellf1))
 end
 
 # ---- KnownTrigIntegrandQ[list, u, x]: u is one of the forms of trig integrand RUBI
@@ -258,17 +258,17 @@ function _deactivate_trig(u, x)
     u isa Sym || return u
     # an integer negative power of a hyperbolic function as a power of its reciprocal,
     # as Mathematica has it (1/Cosh[x] is Sech[x]), before the conversion
-    if u.kind == SymJ.POW && u.args[1].kind == SymJ.FN && u.args[1].name in _HYPERBOLIC &&
-            _isinteger(u.args[2]) && _rat(u.args[2]) < 0
-        b = u.args[1]
-        return _deactivate_trig(apply_function(_RECIP[b.name], Sym[b.args[1]])^(-u.args[2]), x)
+    if ispow(u) && isfn(powbase(u), _HYPERBOLIC) &&
+            _isinteger(powexp(u)) && _rat(powexp(u)) < 0
+        b = powbase(u)
+        return _deactivate_trig(apply_function(_RECIP[fnname(b)], Sym[fnarg(b)])^(-powexp(u)), x)
     end
-    if u.kind == SymJ.FN && haskey(_HYP_TO_TRIG, u.name) && length(u.args) == 1 && _linear_in(u.args[1], x)
-        g, c = _HYP_TO_TRIG[u.name]
-        return Sym(c) * apply_function(g, Sym[expand(Sym(im) * u.args[1])])
+    if isfn1(u, _HYP_TO_TRIG) && _linear_in(fnarg(u), x)
+        g, c = _HYP_TO_TRIG[fnname(u)]
+        return Sym(c) * apply_function(g, Sym[expand(Sym(im) * fnarg(u))])
     end
-    isempty(u.args) && return u
-    SymJ._rw_parts(a -> _deactivate_trig(a, x), u)
+    isatom(u) && return u
+    mapparts(a -> _deactivate_trig(a, x), u)
 end
 # UnifyInertTrigFunction, in part: RUBI's sine rules integrate cos(v) as sin(v + π/2)
 # (4.1.1.1: Int[sin[c + Pi/2 + d x]] := Sin[c + d x]/d). An integrand with cos or sec but
@@ -278,27 +278,25 @@ end
 const _SHIFT = Dict(:cos => (:sin, 1), :sec => (:csc, 1), :tan => (:cot, -1), :cot => (:tan, -1))
 function _trig_names!(out, u)
     u isa Sym || return out
-    u.kind == SymJ.FN && u.name in _TRIG && push!(out, u.name)
-    foreach(a -> _trig_names!(out, a), u.args)
-    foreach(a -> _trig_names!(out, a), u.exps)
+    isfn(u, _TRIG) && push!(out, fnname(u))
+    eachchild(a -> _trig_names!(out, a), u)
     out
 end
 function _shift_cos(u, x)
     u isa Sym || return u
-    if u.kind == SymJ.FN && haskey(_SHIFT, u.name) && length(u.args) == 1 && _linear_in(u.args[1], x)
-        g, c = _SHIFT[u.name]
-        return Sym(c) * apply_function(g, Sym[u.args[1] + SymJ.PI / 2])
+    if isfn1(u, _SHIFT) && _linear_in(fnarg(u), x)
+        g, c = _SHIFT[fnname(u)]
+        return Sym(c) * apply_function(g, Sym[fnarg(u) + SymJ.PI / 2])
     end
-    isempty(u.args) && return u
-    SymJ._rw_parts(a -> _shift_cos(a, x), u)
+    isatom(u) && return u
+    mapparts(a -> _shift_cos(a, x), u)
 end
 # the arguments of the trig functions in u are linear in x and multiples of one another
 # by rational numbers
 function _trig_args!(out, u)
     u isa Sym || return out
-    u.kind == SymJ.FN && u.name in _TRIG && length(u.args) == 1 && push!(out, u.args[1])
-    foreach(a -> _trig_args!(out, a), u.args)
-    foreach(a -> _trig_args!(out, a), u.exps)
+    isfn1(u, _TRIG) && push!(out, fnarg(u))
+    eachchild(a -> _trig_args!(out, a), u)
     out
 end
 function _commensurate_trig(u, x)
@@ -311,9 +309,9 @@ function _commensurate_trig(u, x)
     end
     true
 end
-_shift_only(u, x, names) = u isa Sym && !isempty(u.args) ?
-    (u.kind == SymJ.FN && u.name in names && length(u.args) == 1 && _linear_in(u.args[1], x) ?
-        _shift_cos(u, x) : SymJ._rw_parts(a -> _shift_only(a, x, names), u)) : u
+_shift_only(u, x, names) = u isa Sym && !isatom(u) ?
+    (isfn1(u, names) && _linear_in(fnarg(u), x) ?
+        _shift_cos(u, x) : mapparts(a -> _shift_only(a, x, names), u)) : u
 function _unify_inert_trig(u, x)
     ns = _trig_names!(Set{Symbol}(), u)
     isempty(ns) && return u
@@ -342,47 +340,45 @@ const _SHIFT_DOWN = Dict(:cos => (:sin, -1), :sec => (:csc, -1), :sin => (:cos, 
     :tan => (:cot, -1), :cot => (:tan, -1))
 function _sum_trig_names!(out, u, x, insum = false)
     u isa Sym || return out
-    insum |= u.kind == SymJ.ADD && has(u, x)
-    insum && u.kind == SymJ.FN && u.name in _TRIG && push!(out, u.name)
-    foreach(a -> _sum_trig_names!(out, a, x, insum), u.args)
-    foreach(a -> _sum_trig_names!(out, a, x, insum), u.exps)
+    insum |= issum(u) && has(u, x)
+    insum && isfn(u, _TRIG) && push!(out, fnname(u))
+    eachchild(a -> _sum_trig_names!(out, a, x, insum), u)
     out
 end
 function _shift_trig(u, x, table)
     u isa Sym || return u
-    if u.kind == SymJ.FN && haskey(table, u.name) && length(u.args) == 1 && _linear_in(u.args[1], x)
-        g, c = table[u.name]
-        return Sym(c) * apply_function(g, Sym[u.args[1] + (table === _SHIFT_UP ? 1 : -1) * SymJ.PI / 2])
+    if isfn1(u, table) && _linear_in(fnarg(u), x)
+        g, c = table[fnname(u)]
+        return Sym(c) * apply_function(g, Sym[fnarg(u) + (table === _SHIFT_UP ? 1 : -1) * SymJ.PI / 2])
     end
-    isempty(u.args) && return u
-    SymJ._rw_parts(a -> _shift_trig(a, x, table), u)
+    isatom(u) && return u
+    mapparts(a -> _shift_trig(a, x, table), u)
 end
 # RUBI's cases for a power of one trig function in a sum, (d trig)^m (a + b (c trig)^n)^p:
 # a power of cos, cot or csc there is shifted up by π/2 with everything else (to sin, tan,
 # sec: the 4.1.9, 4.3.7 and 4.5.7 rules are written for those); a power of sin, tan or sec
 # is left as it is. Returns nothing when the sums are not of that form.
-_istrigfn(u) = u isa Sym && u.kind == SymJ.FN && u.name in _TRIG && length(u.args) == 1
+_istrigfn(u) = u isa Sym && isfn1(u, _TRIG)
 function _sum_trig_powers!(out, u, x, insum = false)
     u isa Sym || return out
-    insum |= u.kind == SymJ.ADD && has(u, x)
-    if u.kind == SymJ.MUL
-        for (a, e) in zip(u.args, u.exps)
+    insum |= issum(u) && has(u, x)
+    if isprod(u)
+        for (a, e) in factorpairs(u)
             if _istrigfn(a)
-                insum && push!(out, (a.name, !isone(e)))
-                foreach(b -> _sum_trig_powers!(out, b, x, insum), a.args)
+                insum && push!(out, (fnname(a), !isone(e)))
+                foreach(b -> _sum_trig_powers!(out, b, x, insum), fnargs(a))
             else
                 _sum_trig_powers!(out, a, x, insum)
             end
             _sum_trig_powers!(out, e, x, insum)
         end
-    elseif u.kind == SymJ.POW && _istrigfn(u.args[1])
-        insum && push!(out, (u.args[1].name, !isone(u.args[2])))
-        foreach(b -> _sum_trig_powers!(out, b, x, insum), u.args[1].args)
-        _sum_trig_powers!(out, u.args[2], x, insum)
+    elseif ispow(u) && _istrigfn(powbase(u))
+        insum && push!(out, (fnname(powbase(u)), !isone(powexp(u))))
+        foreach(b -> _sum_trig_powers!(out, b, x, insum), fnargs(powbase(u)))
+        _sum_trig_powers!(out, powexp(u), x, insum)
     else
-        _istrigfn(u) && insum && push!(out, (u.name, false))
-        foreach(a -> _sum_trig_powers!(out, a, x, insum), u.args)
-        foreach(a -> _sum_trig_powers!(out, a, x, insum), u.exps)
+        _istrigfn(u) && insum && push!(out, (fnname(u), false))
+        eachchild(a -> _sum_trig_powers!(out, a, x, insum), u)
     end
     out
 end
@@ -400,12 +396,12 @@ end
 # u = c (d F[v])^m (a + b F[v]^2), with a, b, c, d, m free of x (SymJ may split the power,
 # (d F[v])^(3/2) = d F[v] sqrt(d F[v]), so any product of powers of F[v] and d F[v] will do)
 function _trig_power_by_square(u, x, F)
-    u.kind == SymJ.MUL || return false
+    isprod(u) || return false
     powers = squares = 0
-    for (a, e) in zip(u.args, u.exps)
+    for (a, e) in factorpairs(u)
         has(e, x) && return false
         has(a, x) || continue
-        if a.kind == SymJ.ADD
+        if issum(a)
             ts = [t for t in _terms(a) if has(t, x)]
             (isone(e) && length(ts) == 1) || return false
             tp = _trig_power(FUNCS["NonfreeFactors"](only(ts), x))
@@ -448,14 +444,14 @@ const _FIX_INERT_GROUP = [(:sec, :cos, :cos), (:csc, :sin, :sin), (:sec, :cos, :
     (:tan, :cot, :csc), (:sec, :cos, :csc)]
 # f = F(v)^n (n free of x; F a trig function): (F, v, n), else nothing
 function _trig_power(f::Sym)
-    b, n = f.kind == SymJ.POW ? (f.args[1], f.args[2]) : (f, SymJ.ONE)
-    (b.kind == SymJ.FN && b.name in _TRIG && length(b.args) == 1) ? (b.name, b.args[1], n) : nothing
+    b, n = base_exp(f)
+    isfn1(b, _TRIG) ? (fnname(b), fnarg(b), n) : nothing
 end
 # PowerOfInertTrigSumQ[w, F, x]: w = (a + b (c F[v])^n)^p, a nonzero unless p is not an
 # integer and n is not 1, or (a + b (d F[v])^p + c (d F[v])^q)^n
 function _power_of_trig_sum(w::Sym, F::Symbol, x::Sym)
-    base, p = w.kind == SymJ.POW ? (w.args[1], w.args[2]) : (w, SymJ.ONE)
-    (base.kind == SymJ.ADD && !has(p, x)) || return false
+    base, p = base_exp(w)
+    (issum(base) && !has(p, x)) || return false
     xs = [t for t in _terms(base) if has(t, x)]
     (1 <= length(xs) <= 2) || return false
     for t in xs
@@ -467,8 +463,8 @@ end
 # w = (a + b (c F[v])^p)^n with a, b, c, n, p free of x (one term in x); with lin, also
 # a nonzero and p = 1 (RUBI's (a_ + b_. F[w_])^n_.)
 function _trig_sum1(w::Sym, F::Symbol, x::Sym; lin = false)
-    base, n = w.kind == SymJ.POW ? (w.args[1], w.args[2]) : (w, SymJ.ONE)
-    (base.kind == SymJ.ADD && !has(n, x)) || return false
+    base, n = base_exp(w)
+    (issum(base) && !has(n, x)) || return false
     ts = _terms(base); xs = [t for t in ts if has(t, x)]
     length(xs) == 1 || return false
     tp = _trig_power(FUNCS["NonfreeFactors"](xs[1], x))
@@ -476,7 +472,7 @@ function _trig_sum1(w::Sym, F::Symbol, x::Sym; lin = false)
     !lin || (length(ts) > 1 && isone(tp[3]))
 end
 function _fix_inert_trig(u::Sym, x::Sym)
-    u.kind == SymJ.MUL || return u
+    isprod(u) || return u
     c = FUNCS["FreeFactors"](u, x)
     isone(c) || return c * _fix_inert_trig(FUNCS["NonfreeFactors"](u, x), x)
     fs = _factors(u)
@@ -531,15 +527,15 @@ const _UNSHIFT = Dict(:sin => (:cos, 1), :cos => (:sin, -1), :tan => (:cot, -1),
     :sec => (:csc, -1), :csc => (:sec, 1))
 function _unshift(u)
     u isa Sym || return u
-    if u.kind == SymJ.FN && haskey(_UNSHIFT, u.name) && length(u.args) == 1
-        w = expand(u.args[1] - SymJ.PI / 2)
+    if isfn1(u, _UNSHIFT)
+        w = expand(fnarg(u) - SymJ.PI / 2)
         if !has(w, SymJ.PI)
-            g, c = _UNSHIFT[u.name]
+            g, c = _UNSHIFT[fnname(u)]
             return Sym(c) * apply_function(g, Sym[_unshift(w)])
         end
     end
-    isempty(u.args) && return u
-    SymJ._rw_parts(_unshift, u)
+    isatom(u) && return u
+    mapparts(_unshift, u)
 end
 
 # a trig function of an imaginary argument back as a hyperbolic one: g(i w) = c * f(w)
@@ -549,20 +545,20 @@ const _TRIG_TO_HYP = Dict(:sin => (:sinh, im), :cos => (:cosh, 1), :tan => (:tan
     :atanh => (:atan, im), :atan => (:atanh, im))
 function _activate_hyperbolic(u)
     u isa Sym || return u
-    if u.kind == SymJ.FN && haskey(_TRIG_TO_HYP, u.name) && length(u.args) == 1
-        w = expand(u.args[1] / Sym(im))
+    if isfn1(u, _TRIG_TO_HYP)
+        w = expand(fnarg(u) / Sym(im))
         if !has(w, Sym(im)) && !_has_imaginary(w)
-            f, c = _TRIG_TO_HYP[u.name]
+            f, c = _TRIG_TO_HYP[fnname(u)]
             return Sym(c) * apply_function(f, Sym[w])
         end
     end
-    isempty(u.args) && return u
-    SymJ._rw_parts(_activate_hyperbolic, u)
+    isatom(u) && return u
+    mapparts(_activate_hyperbolic, u)
 end
 # (SymJ's i is (-1)^(1/2), a power; a float complex number is a number)
-_has_imaginary(e::Sym) = has(e, Sym(im)) || (e.kind == SymJ.NUMBER && !iszero(imag(e.num))) ||
-    ((e.kind == SymJ.ADD || e.kind == SymJ.MUL) && !iszero(imag(e.num))) ||
-    any(_has_imaginary, e.args) || any(_has_imaginary, e.exps)
+_has_imaginary(e::Sym) = has(e, Sym(im)) || (isnum(e) && !iszero(imag(numval(e)))) ||
+    ((issum(e) || isprod(e)) && !iszero(imag(nodenum(e)))) ||
+    anychild(_has_imaginary, e)
 # ActivateTrig stays as in utilities.jl, the identity: rules apply it to a part of their
 # result only (4.3.7 #15: ActivateTrig[u] (b tan^n)^p ...), so shifting back there would
 # leave tan(v + π/2) and cot(v) side by side; _tidy_result shifts the answer back.
@@ -572,9 +568,9 @@ _has_imaginary(e::Sym) = has(e, Sym(im)) || (e.kind == SymJ.NUMBER && !iszero(im
 # outside them or the arguments are not commensurate
 function _function_of_trig(u, v, x)
     u isa Sym || return v
-    isempty(u.args) && return isequal(u, x) ? false : v
-    if u.kind == SymJ.FN && length(u.args) == 1 && (u.name in _TRIG || u.name in _HYPERBOLIC) && _linear_in(u.args[1], x)
-        w = u.name in _TRIG ? u.args[1] : Sym(im) * u.args[1]
+    isatom(u) && return isequal(u, x) ? false : v
+    if isfn1(u) && (fnname(u) in _TRIG || fnname(u) in _HYPERBOLIC) && _linear_in(fnarg(u), x)
+        w = fnname(u) in _TRIG ? fnarg(u) : Sym(im) * fnarg(u)
         v === :null && return w
         C = FUNCS["Coefficient"]
         a, b, c, d = C(v, x, Sym(0)), C(v, x, Sym(1)), C(w, x, Sym(0)), C(w, x, Sym(1))
@@ -583,9 +579,9 @@ function _function_of_trig(u, v, x)
         n = Sym(numerator(_rat(q)))
         return a / n + b * x / n
     end
-    u.kind == SymJ.FN && u.name in (:Int, :Derivative) && return false
+    isfn(u, (:Int, :Derivative)) && return false
     w = v
-    for a in Iterators.flatten((u.args, u.exps))
+    for a in Iterators.flatten((subexprs(u), exps(u)))
         w = _function_of_trig(a, w, x)
         w === false && return false
     end
@@ -597,13 +593,12 @@ end
 function _algebraic_trig(u, x)
     u isa Sym || return true
     has(u, x) || return true
-    k = u.kind
-    k == SymJ.SYMBOL && return true
-    if k == SymJ.FN
-        return length(u.args) == 1 && (u.name in _TRIG || u.name in _HYPERBOLIC) && _linear_in(u.args[1], x)
+    issym(u) && return true
+    if isfn(u)
+        return length(fnargs(u)) == 1 && (fnname(u) in _TRIG || fnname(u) in _HYPERBOLIC) && _linear_in(fnarg(u), x)
     end
-    k == SymJ.POW && return !has(u.args[2], x) && _algebraic_trig(u.args[1], x)
-    all(e -> !has(e, x), u.exps) && all(a -> _algebraic_trig(a, x), u.args)
+    ispow(u) && return !has(powexp(u), x) && _algebraic_trig(powbase(u), x)
+    all(e -> !has(e, x), exps(u)) && all(a -> _algebraic_trig(a, x), subexprs(u))
 end
 
 const _FOTL = Ref{Any}(nothing)
@@ -635,8 +630,8 @@ FUNCS["FunctionOfTrig"] = function (u, v, x = nothing)
 end
 
 # (ours: the rule from 4.1.0.1 changes nothing here unless u has a hyperbolic function)
-_has_hyperbolic(u) = u isa Sym && ((u.kind == SymJ.FN && u.name in _HYPERBOLIC) ||
-    any(_has_hyperbolic, u.args) || any(_has_hyperbolic, u.exps))
+_has_hyperbolic(u) = u isa Sym && (isfn(u, _HYPERBOLIC) ||
+    anychild(_has_hyperbolic, u))
 FUNCS["HasHyperbolicQ"] = u -> _has_hyperbolic(_s(u))
 
 # Mathematica writes an integer negative power of a trig or hyperbolic function as a
@@ -649,21 +644,21 @@ const _RECIP = Dict(:sin => :csc, :cos => :sec, :tan => :cot, :cot => :tan, :sec
     :sinh => :csch, :cosh => :sech, :tanh => :coth, :coth => :tanh, :sech => :cosh, :csch => :sinh)
 function _mma_trig(u)
     u isa Sym || return u
-    isempty(u.args) && return u
-    if u.kind == SymJ.POW
-        b, e = u.args
-        if b.kind == SymJ.FN && haskey(_RECIP, b.name) && length(b.args) == 1 && _isinteger(e) && _rat(e) < 0
-            return apply_function(_RECIP[b.name], Sym[_mma_trig(b.args[1])])^(-e)
+    isatom(u) && return u
+    if ispow(u)
+        b, e = base_exp(u)
+        if isfn1(b, _RECIP) && _isinteger(e) && _rat(e) < 0
+            return apply_function(_RECIP[fnname(b)], Sym[_mma_trig(fnarg(b))])^(-e)
         end
-    elseif u.kind == SymJ.MUL
-        any(i -> (b = u.args[i]; b.kind == SymJ.FN && haskey(_RECIP, b.name) && _isinteger(u.exps[i]) && _rat(u.exps[i]) < 0), eachindex(u.args)) ||
-            return SymJ._rw_parts(_mma_trig, u)
-        fs = [_mma_trig(b^e) for (b, e) in zip(u.args, u.exps)]
-        return Sym(u.num) * prod(fs)
+    elseif isprod(u)
+        any(i -> (b = bases(u)[i]; isfn(b, _RECIP) && _isinteger(exps(u)[i]) && _rat(exps(u)[i]) < 0), eachindex(bases(u))) ||
+            return mapparts(_mma_trig, u)
+        fs = [_mma_trig(b^e) for (b, e) in factorpairs(u)]
+        return Sym(coef(u)) * prod(fs)
     end
-    SymJ._rw_parts(_mma_trig, u)
+    mapparts(_mma_trig, u)
 end
-_has_trig_fn(u) = u isa Sym && ((u.kind == SymJ.FN && haskey(_RECIP, u.name)) || any(_has_trig_fn, u.args) || any(_has_trig_fn, u.exps))
+_has_trig_fn(u) = u isa Sym && (isfn(u, _RECIP) || anychild(_has_trig_fn, u))
 FUNCS["HasTrigQ"] = u -> _has_trig_fn(_s(u))
 
 # TrigToExp[u]: trig and hyperbolic functions as exponentials; ExpandTrigToExp[u, v, x]:
@@ -672,12 +667,12 @@ FUNCS["HasTrigQ"] = u -> _has_trig_fn(_s(u))
 const _EULER = SymJ.E
 function _trig_to_exp(u)
     u isa Sym || return u
-    isempty(u.args) && return u
-    if u.kind == SymJ.FN && length(u.args) == 1
-        z = _trig_to_exp(u.args[1])
+    isatom(u) && return u
+    if isfn1(u)
+        z = _trig_to_exp(fnarg(u))
         ep, em = _EULER^z, _EULER^(-z)
         I = Sym(im); jp, jm = _EULER^(I * z), _EULER^(-I * z)
-        n = u.name
+        n = fnname(u)
         n === :sinh && return (ep - em) / 2
         n === :cosh && return (ep + em) / 2
         n === :tanh && return (ep - em) / (ep + em)
@@ -691,7 +686,7 @@ function _trig_to_exp(u)
         n === :sec && return 2 / (jp + jm)
         n === :csc && return 2I / (jp - jm)
     end
-    SymJ._rw_parts(_trig_to_exp, u)
+    mapparts(_trig_to_exp, u)
 end
 FUNCS["TrigToExp"] = u -> _trig_to_exp(_s(u))
 # RUBI's ExpandTrigToExp[u, v, x] is ExpandIntegrand of SimplifyIntegrand[u w] for each
@@ -711,12 +706,12 @@ end
 # with a positive coefficient where PosQ decides)
 function _exp_sum_powers(u::Sym, x::Sym)
     u = _s(u)
-    u.kind == SymJ.MUL || u.kind == SymJ.POW || return u
-    fs = u.kind == SymJ.MUL ? collect(zip(u.args, u.exps)) : [(u.args[1], u.args[2])]
+    isprod(u) || ispow(u) || return u
+    fs = isprod(u) ? collect(factorpairs(u)) : [base_exp(u)]
     changed = false
     out = Sym[]
     for (b, e) in fs
-        r = (b.kind == SymJ.ADD && _isinteger(e)) ? _exp_poly(b, x) : nothing
+        r = (issum(b) && _isinteger(e)) ? _exp_poly(b, x) : nothing
         if r === nothing
             push!(out, b^e)
         else
@@ -725,7 +720,7 @@ function _exp_sum_powers(u::Sym, x::Sym)
         end
     end
     changed || return u
-    _s((u.kind == SymJ.MUL ? Sym(u.num) : SymJ.ONE) * prod(out))
+    _s((isprod(u) ? Sym(coef(u)) : SymJ.ONE) * prod(out))
 end
 # b = e^m p, p a sum of c_j e^(n_j k x) with integers n_j >= 0 (one of them 0): (m, p)
 function _exp_poly(b::Sym, x::Sym)
@@ -733,9 +728,9 @@ function _exp_poly(b::Sym, x::Sym)
     cs = Sym[]                                  # the coefficient of x in each exponent
     for t in ts
         has(t, x) || (push!(cs, SymJ.ZERO); continue)
-        ks = [w for (f, w) in _pow_factors(t) if f === SymJ.E && has(w, x)]
+        ks = [w for (f, w) in allfactorpairs(t) if f === SymJ.E && has(w, x)]
         (length(ks) == 1 && FUNCS["LinearQ"](ks[1], x)) || return nothing
-        any(f -> f !== SymJ.E && has(f, x), first.(_pow_factors(t))) && return nothing
+        any(f -> f !== SymJ.E && has(f, x), first.(allfactorpairs(t))) && return nothing
         push!(cs, FUNCS["Coefficient"](ks[1], x, SymJ.ONE))
     end
     nz = [c for c in cs if !iszero(c)]
@@ -752,8 +747,6 @@ function _exp_poly(b::Sym, x::Sym)
     p = sum((_s(t * SymJ.exp(-lo * k * x)) for t in ts); init = SymJ.ZERO)
     (lo * k * x, _s(p))
 end
-_pow_factors(t::Sym) = t.kind == SymJ.MUL ? collect(zip(t.args, t.exps)) :
-    t.kind == SymJ.POW ? [(t.args[1], t.args[2])] : [(t, SymJ.ONE)]
 
 # ---- functions of exponentials: FunctionOfExponentialQ, FunctionOfExponential,
 # FunctionOfExponentialFunction (after IntegrationUtilityFunctions.m). u is a function
@@ -769,20 +762,19 @@ function _foe_collect!(acc, u, x, flag::Ref{Bool})
     u isa Sym || return true
     has(u, x) || return true
     isequal(u, x) && return false
-    k = u.kind
-    if k == SymJ.FN
-        u.name in (:Int, :Derivative) && return false
-        if u.name in _HYPERBOLIC && length(u.args) == 1 && _linear_in(u.args[1], x)
-            push!(acc, (SymJ.E, u.args[1])); return true
+    if isfn(u)
+        fnname(u) in (:Int, :Derivative) && return false
+        if fnname(u) in _HYPERBOLIC && length(fnargs(u)) == 1 && _linear_in(fnarg(u), x)
+            push!(acc, (SymJ.E, fnarg(u))); return true
         end
-        return all(a -> _foe_collect!(acc, a, x, flag), u.args)
-    elseif k == SymJ.POW
-        b, e = u.args
+        return all(a -> _foe_collect!(acc, a, x, flag), fnargs(u))
+    elseif ispow(u)
+        b, e = base_exp(u)
         has(b, x) || return _foe_collect_power!(acc, b, e, x, flag)
         has(e, x) && return false
         return _foe_collect!(acc, b, x, flag)
-    elseif k == SymJ.MUL
-        for (b, e) in zip(u.args, u.exps)
+    elseif isprod(u)
+        for (b, e) in factorpairs(u)
             if !has(b, x) && has(e, x)
                 _foe_collect_power!(acc, b, e, x, flag) || return false
             else
@@ -792,7 +784,7 @@ function _foe_collect!(acc, u, x, flag::Ref{Bool})
         end
         return true
     end
-    all(a -> _foe_collect!(acc, a, x, flag), u.args)
+    all(a -> _foe_collect!(acc, a, x, flag), subexprs(u))
 end
 
 # B^e, B free of x: RUBI's test splits a sum e into a product of powers, and looks into an
@@ -840,16 +832,15 @@ function _foe_replace(u, x, B0, w)
     pw1(B, e) = B^C(e, x, Sym(0)) * x^cancel(log(B) * C(e, x, Sym(1)) / unit)
     pw(B, e) = _linear_in(e, x) ? pw1(B, e) :
         prod(_linear_in(t, x) ? pw1(B, t) : B^_foe_replace(t, x, B0, w) for t in _terms(e); init = SymJ.ONE)
-    k = u.kind
-    if k == SymJ.FN && u.name in _HYPERBOLIC && length(u.args) == 1 && _linear_in(u.args[1], x)
+    if isfn1(u, _HYPERBOLIC) && _linear_in(fnarg(u), x)
         return _foe_replace(_trig_to_exp(u), x, B0, w)
-    elseif k == SymJ.POW && !has(u.args[1], x)
-        return pw(u.args[1], u.args[2])
-    elseif k == SymJ.MUL
-        return Sym(u.num) * prod((!has(b, x) && has(e, x)) ? pw(b, e) : _foe_replace(b, x, B0, w)^e
-                                 for (b, e) in zip(u.args, u.exps); init = SymJ.ONE)
+    elseif ispow(u) && !has(powbase(u), x)
+        return pw(powbase(u), powexp(u))
+    elseif isprod(u)
+        return Sym(coef(u)) * prod((!has(b, x) && has(e, x)) ? pw(b, e) : _foe_replace(b, x, B0, w)^e
+                                 for (b, e) in factorpairs(u); init = SymJ.ONE)
     end
-    SymJ._rw_parts(a -> _foe_replace(a, x, B0, w), u)
+    mapparts(a -> _foe_replace(a, x, B0, w), u)
 end
 FUNCS["FunctionOfExponentialFunction"] = function (u, x)
     x = _s(x); s = _foe(_s(u), x); s === nothing && throw(OSRError("FunctionOfExponentialFunction"))
@@ -864,9 +855,9 @@ FUNCS["D"] = (u, x) -> diff(_s(u), _s(x))
 # exponential times an inverse function, are left to other rules)
 function _foe_excluded(u, x)
     for f in _factors(u)
-        f.kind == SymJ.POW && f.args[1].kind == SymJ.MUL && _isinteger(f.args[2]) &&
-            any(e -> !_isinteger(e) && _isinteger(e * f.args[2]), f.args[1].exps) && return true
-        f.kind == SymJ.FN && f.name in _INVERSE && return true
+        ispow(f) && isprod(powbase(f)) && _isinteger(powexp(f)) &&
+            any(e -> !_isinteger(e) && _isinteger(e * powexp(f)), exps(powbase(f))) && return true
+        isfn(f, _INVERSE) && return true
     end
     false
 end
@@ -881,34 +872,34 @@ const _T = Sym(:𝓉)          # the new variable while substituting
 # SubstForAux[u, v, x]: occurrences of v, and of powers of v's base, as powers of _T
 function _subst_for_aux(u::Sym, v::Sym, x::Sym)
     isequal(u, v) && return _T
-    if isempty(u.args)
-        v.kind == SymJ.POW && !has(v.args[2], x) && isequal(u, v.args[1]) && return _T^(1 / v.args[2])
+    if isatom(u)
+        ispow(v) && !has(powexp(v), x) && isequal(u, powbase(v)) && return _T^(1 / powexp(v))
         return u
     end
-    if u.kind == SymJ.POW && !has(u.args[2], x)
-        b, e = u.args
+    if ispow(u) && !has(powexp(u), x)
+        b, e = base_exp(u)
         isequal(b, v) && return _T^e
-        v.kind == SymJ.POW && !has(v.args[2], x) && isequal(b, v.args[1]) && return _T^cancel(e / v.args[2])
+        ispow(v) && !has(powexp(v), x) && isequal(b, powbase(v)) && return _T^cancel(e / powexp(v))
         return _subst_for_aux(b, v, x)^e
     end
-    if u.kind == SymJ.MUL
+    if isprod(u)
         c = FUNCS["FreeFactors"](u, x)
         isone(c) || return c * _subst_for_aux(FUNCS["NonfreeFactors"](u, x), v, x)
-        return prod((_subst_for_aux(isone(e) ? b : b^e, v, x) for (b, e) in zip(u.args, u.exps)); init = SymJ.ONE)
+        return prod((_subst_for_aux(isone(e) ? b : b^e, v, x) for (b, e) in factorpairs(u)); init = SymJ.ONE)
     end
-    SymJ._rw_parts(a -> _subst_for_aux(a, v, x), u)
+    mapparts(a -> _subst_for_aux(a, v, x), u)
 end
 
 # u in terms of v, as an expression in _T; nothing when x is left
 function _subst_for(v, u, x)
     v, u, x = _s(v), _s(u), _s(x)
-    isempty(v.args) && return subs(u, v => _T)                  # an atom
+    isatom(v) && return subs(u, v => _T)                  # an atom
     c = FUNCS["FreeFactors"](v, x)
-    if v.kind == SymJ.MUL && !isone(c)                         # SubstFor[w, u, x/c] with v = c w
+    if isprod(v) && !isone(c)                         # SubstFor[w, u, x/c] with v = c w
         w = _subst_for(FUNCS["NonfreeFactors"](v, x), u, x)
         return w === nothing ? nothing : subs(w, _T => _T / c)
     end
-    v.kind == SymJ.FN && (v.name in _TRIG || v.name in _HYPERBOLIC) && length(v.args) == 1 &&
+    isfn1(v) && (fnname(v) in _TRIG || fnname(v) in _HYPERBOLIC) &&
         return _subst_for_trigv(v, u, x)
     if _linear_in(v, x)                                         # x = (t - a)/b, exactly
         a, b = FUNCS["Coefficient"](v, x, Sym(0)), FUNCS["Coefficient"](v, x, Sym(1))
@@ -925,7 +916,7 @@ FUNCS["SubstFor"] = function (args...)
     r === nothing && throw(OSRError("SubstFor: not a function of $v"))
     r = _simplify_integrand(w * subs(r, _T => _s(x)))
     vs = _s(v)
-    vs.kind == SymJ.FN && (vs.name in _TRIG || vs.name in _HYPERBOLIC) ? _factored(r) : r
+    isfn(vs) && (fnname(vs) in _TRIG || fnname(vs) in _HYPERBOLIC) ? _factored(r) : r
 end
 
 # A rational function as RUBI's SimplifyIntegrand leaves the result of a trig or
@@ -943,13 +934,13 @@ end
 # v's power.
 function _function_of_expn(u::Sym, v::Sym, x::Sym)
     isequal(u, v) && return 1 // 1
-    isempty(u.args) && return isequal(u, x) ? false : 0 // 1
-    u.kind == SymJ.FN && u.name in (:Int, :Derivative) && return false
-    if u.kind == SymJ.POW && !has(u.args[2], x)
-        b, e = u.args
+    isatom(u) && return isequal(u, x) ? false : 0 // 1
+    isfn(u, (:Int, :Derivative)) && return false
+    if ispow(u) && !has(powexp(u), x)
+        b, e = base_exp(u)
         isequal(b, v) && return _isinteger(e) ? _rat(e) : 1 // 1
-        if v.kind == SymJ.POW && !has(v.args[2], x) && isequal(b, v.args[1])
-            ve = v.args[2]
+        if ispow(v) && !has(powexp(v), x) && isequal(b, powbase(v))
+            ve = powexp(v)
             if _isrational(ve)
                 (_isrational(e) && isinteger(_rat(e) / _rat(ve)) && (_rat(ve) > 0 || _rat(e) < 0)) || return false
                 return _rat(e) / _rat(ve)
@@ -959,14 +950,14 @@ function _function_of_expn(u::Sym, v::Sym, x::Sym)
         end
         return _function_of_expn(b, v, x)
     end
-    if u.kind == SymJ.MUL
+    if isprod(u)
         c = FUNCS["FreeFactors"](u, x)
         isone(c) || return _function_of_expn(FUNCS["NonfreeFactors"](u, x), v, x)
-        parts = [isone(e) ? b : b^e for (b, e) in zip(u.args, u.exps)]
-    elseif u.kind == SymJ.ADD
+        parts = [isone(e) ? b : b^e for (b, e) in factorpairs(u)]
+    elseif issum(u)
         parts = _terms(u)
     else
-        parts = u.args
+        parts = subexprs(u)
     end
     g = 0 // 1
     for p in parts
@@ -980,10 +971,10 @@ end
 FUNCS["FunctionOfQ"] = function (v, u, x, pure = false)
     v, u, x = _s(v), _s(u), _s(x)
     has(u, x) || return false
-    isempty(v.args) && return true
+    isatom(v) && return true
     c = FUNCS["FreeFactors"](v, x)
-    v.kind == SymJ.MUL && !isone(c) && (v = FUNCS["NonfreeFactors"](v, x))
-    v.kind == SymJ.FN && (v.name in _TRIG || v.name in _HYPERBOLIC) && length(v.args) == 1 &&
+    isprod(v) && !isone(c) && (v = FUNCS["NonfreeFactors"](v, x))
+    isfn1(v) && (fnname(v) in _TRIG || fnname(v) in _HYPERBOLIC) &&
         return _function_of_trigq(v, u, x, pure === true)
     _function_of_expn(u, v, x) !== false
 end
@@ -999,9 +990,9 @@ _Rt(u, n) = FUNCS["Rt"](_s(u), Sym(n))
 # FractionalPowerFactorQ[u]: u has a factor with a fractional power (or is complex)
 function _fractional_power_factor(u)
     u isa Sym || return false
-    u.kind == SymJ.NUMBER && return !iszero(imag(u.num))
-    u.kind == SymJ.POW && return _isrational(u.args[2]) && !_isinteger(u.args[2])
-    u.kind == SymJ.MUL && return any(e -> _isrational(e) && !_isinteger(e), u.exps) || any(_fractional_power_factor, u.args)
+    isnum(u) && return !iszero(imag(numval(u)))
+    ispow(u) && return _isrational(powexp(u)) && !_isinteger(powexp(u))
+    isprod(u) && return any(e -> _isrational(e) && !_isinteger(e), exps(u)) || any(_fractional_power_factor, bases(u))
     false
 end
 FUNCS["FractionalPowerFactorQ"] = u -> _fractional_power_factor(_s(u))
@@ -1036,15 +1027,15 @@ FUNCS["SimplerSqrtQ"] = (u, v) -> _simpler_sqrt(_s(u), _s(v))
 # free of x with flag)
 function _algebraic_function(u, x, flag)
     u isa Sym || (u isa AbstractVector && return all(a -> _algebraic_function(a, x, flag), u)) || return true
-    (isempty(u.args) || !has(u, x)) && return true
-    if u.kind == SymJ.POW
-        e = u.args[2]
-        return (_isrational(e) || (flag && !has(e, x))) && _algebraic_function(u.args[1], x, flag)
+    (isatom(u) || !has(u, x)) && return true
+    if ispow(u)
+        e = powexp(u)
+        return (_isrational(e) || (flag && !has(e, x))) && _algebraic_function(powbase(u), x, flag)
     end
-    if u.kind == SymJ.MUL
-        return all(e -> _isrational(e) || (flag && !has(e, x)), u.exps) && all(a -> _algebraic_function(a, x, flag), u.args)
+    if isprod(u)
+        return all(e -> _isrational(e) || (flag && !has(e, x)), exps(u)) && all(a -> _algebraic_function(a, x, flag), bases(u))
     end
-    u.kind == SymJ.ADD && return all(a -> _algebraic_function(a, x, flag), u.args)
+    issum(u) && return all(a -> _algebraic_function(a, x, flag), subexprs(u))
     false
 end
 FUNCS["AlgebraicFunctionQ"] = (u, x, flag = false) -> _algebraic_function(u isa AbstractVector ? u : _s(u), _s(x), flag === true)
@@ -1060,12 +1051,12 @@ function _trinomial_parts(u::Sym, x::Sym)
         all(i -> i in (1, (L+1)÷2, L) || _eq(cs[i], 0), 1:L) || return nothing
         return (cs[1], cs[(L+1)÷2], cs[L], Sym((L - 1) ÷ 2))
     end
-    if u.kind == SymJ.POW && _eq(u.args[2], 2)
-        p = _binomial_parts(u.args[1], x)
+    if ispow(u) && _eq(powexp(u), 2)
+        p = _binomial_parts(powbase(u), x)
         (p === nothing || _eq(p[1], 0)) && return nothing
         return (p[1]^2, 2p[1] * p[2], p[2]^2, p[3])
     end
-    if u.kind == SymJ.MUL
+    if isprod(u)
         c = FUNCS["FreeFactors"](u, x)
         if !isone(c)
             t = _trinomial_parts(FUNCS["NonfreeFactors"](u, x), x)
@@ -1078,7 +1069,7 @@ function _trinomial_parts(u::Sym, x::Sym)
         (_eq(m, n) && !_eq(a * d + b * c2, 0)) || return nothing
         return (a * c2, a * d + b * c2, b * d, m)
     end
-    if u.kind == SymJ.ADD
+    if issum(u)
         f = FUNCS["FreeTerms"](u, x)
         if !iszero(f)
             t = _trinomial_parts(FUNCS["NonfreeTerms"](u, x), x)
@@ -1097,7 +1088,7 @@ end
 FUNCS["TrinomialQ"] = (u, x) -> _each(u) do v
     v = _s(v); x = _s(x)
     _trinomial_parts(v, x) !== nothing && !FUNCS["QuadraticQ"](v, x) &&
-        !(v.kind == SymJ.POW && _eq(v.args[2], 2) && _binomial_parts(v.args[1], x) !== nothing)
+        !(ispow(v) && _eq(powexp(v), 2) && _binomial_parts(powbase(v), x) !== nothing)
 end
 # TrinomialMatchQ[u, x]: a. + b. x^n. + c. x^j. with j = 2 n (syntactic)
 FUNCS["TrinomialMatchQ"] = (u, x) -> _each(u) do v
@@ -1117,7 +1108,7 @@ function _gen_binomial_parts(u::Sym, x::Sym)
         end
         FUNCS["PosQ"](n - q) && return (a, b, n, q)
     end
-    if u.kind == SymJ.MUL
+    if isprod(u)
         c = FUNCS["FreeFactors"](u, x)
         if !isone(c)
             t = _gen_binomial_parts(FUNCS["NonfreeFactors"](u, x), x)
@@ -1145,7 +1136,7 @@ function _gen_trinomial_parts(u::Sym, x::Sym)
     # a polynomial not written as a sum of monomials, such as 1 - (1 - x^2)^3: RUBI reads
     # its exponents from the expanded form (GeneralizedTrinomialMatchQ stays literal, so
     # 1.4.2 #26 then rewrites u^p as ExpandToSum[u, x]^p)
-    if ms === nothing && u.kind != SymJ.MUL && FUNCS["PolyQ"](u, x)
+    if ms === nothing && !isprod(u) && FUNCS["PolyQ"](u, x)
         ms = _monomials(expand(u), x)
     end
     if ms !== nothing && length(ms) == 3 && !any(iszero, keys(ms))
@@ -1158,7 +1149,7 @@ function _gen_trinomial_parts(u::Sym, x::Sym)
             return (ms[q], ms[n], ms[r], n, q)
         end
     end
-    if u.kind == SymJ.MUL
+    if isprod(u)
         c = FUNCS["FreeFactors"](u, x)
         if !isone(c)
             t = _gen_trinomial_parts(FUNCS["NonfreeFactors"](u, x), x)
@@ -1312,8 +1303,8 @@ function _perfect_square(u)
         return isqrt(n)^2 == n && isqrt(d)^2 == d
     end
     f = try factor(u) catch; return false end
-    fs = f.kind == SymJ.MUL ? collect(zip(f.args, f.exps)) : f.kind == SymJ.POW ? [(f.args[1], f.args[2])] : return false
-    c = f.kind == SymJ.MUL ? Sym(f.num) : SymJ.ONE
+    fs = isprod(f) ? collect(factorpairs(f)) : ispow(f) ? [base_exp(f)] : return false
+    c = isprod(f) ? Sym(coef(f)) : SymJ.ONE
     all(((b, e),) -> _isinteger(e) && iseven(_rat(e)), fs) && _perfect_square(c)
 end
 FUNCS["PerfectSquareQ"] = _perfect_square
@@ -1328,7 +1319,7 @@ FUNCS["ExpandExpression"] = (u, x) -> _expand_integrand(_s(u))
 FUNCS["RationalFunctionExpand"] = function (u, x)
     u = _s(u)
     v = _expand_integrand(u)
-    v.kind == SymJ.ADD && return v
+    issum(v) && return v
     w = _split_even_binomial(u)
     w === nothing || return w
     w = _split_binomial_by_power(u)
@@ -1349,7 +1340,7 @@ function _split_quadratic_by_function(u::Sym)
     cs = _coeffs(SymJ.numer_denom(r)[2], X)
     (cs !== nothing && length(cs) == 3 && !iszero(cs[2])) || return nothing
     w = FUNCS["ExpandIntegrand"](_s(u / r), r, X)
-    w.kind == SymJ.ADD ? w : nothing
+    issum(w) ? w : nothing
 end
 # N/(a + b x^n), n ≥ 2 and N of degree less than n, over the binomial's roots, as RUBI's
 # ExpandBinomial: with q = Rt[-a/b, n] the roots are r = (-1)^(2k/n) q and the coefficient of
@@ -1374,8 +1365,8 @@ end
 # own substitutions. The sum, or nothing.
 function _split_binomial_by_power(u::Sym)
     ps = filter(f -> has(f, X) && !_is_rational_in_x(f), _factors(u))
-    (!isempty(ps) && all(f -> f.kind == SymJ.POW && !has(f.args[2], X) &&
-        !_isrational(f.args[2]) && _linear_in(f.args[1], X), ps)) || return nothing
+    (!isempty(ps) && all(f -> ispow(f) && !has(powexp(f), X) &&
+        !_isrational(powexp(f)) && _linear_in(powbase(f), X), ps)) || return nothing
     rest = prod(ps)
     ts = _binomial_over_roots(_s(u / rest))
     ts === nothing ? nothing : sum(t * rest for t in ts)
@@ -1446,7 +1437,7 @@ end
 # FreeFactors[Tan[v]] is i, so the new variable is Tan[v]/d = tanh(x) and the integrand
 # cos(x)/(1 - x^2) (6.3.2 #201-#203, 6.4.2 #180); with tan(i x) kept, FunctionOfQ was false.
 function _active_trig(n::Symbol, a::Sym)
-    if a.kind == SymJ.MUL || isequal(a, Sym(im))
+    if isprod(a) || isequal(a, Sym(im))
         w = expand(a / Sym(im))
         if !_has_imaginary(w)
             f, c = _TRIG_TO_HYP[n]
@@ -1466,8 +1457,8 @@ end
 # x]}, ...]: for exp(n sinh(w)) sinh(2 w), v is i w and the new variable sinh(w) (6.7.1
 # #1004-#1011). Not when u has trig functions of v, written so by 4.1.0.1's rule.
 _has_linear_fn(u, names) = u isa Sym && has(u, X) &&
-    ((u.kind == SymJ.FN && u.name in names && length(u.args) == 1 && _linear_in(u.args[1], X)) ||
-     any(a -> _has_linear_fn(a, names), u.args) || any(a -> _has_linear_fn(a, names), u.exps))
+    ((isfn1(u, names) && _linear_in(fnarg(u), X)) ||
+     anychild(a -> _has_linear_fn(a, names), u))
 for (k, n) in ("ActiveSin" => :sin, "ActiveCos" => :cos)
     FUNCS[k] = (v, u) -> _has_linear_fn(_s(u), _TRIG) ? apply_function(n, Sym[_s(v)]) : _active_trig(n, _s(v))
 end

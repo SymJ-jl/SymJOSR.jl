@@ -6,17 +6,17 @@
 using SymJ: has, simplify, expand, free_symbols, N
 
 _s(v) = v isa Sym ? v : Sym(v)
-_isnum(u) = u isa Sym && u.kind == SymJ.NUMBER
-_isexact(u) = _isnum(u) && SymJ.isexact(u.num)
+_isnum(u) = u isa Sym && isnum(u)
+_isexact(u) = _isnum(u) && SymJ.isexact(numval(u))
 _isrational(u) = _isexact(u)
 _isinteger(u) = _isexact(u) && isinteger(u)
-_rat(u) = Rational{BigInt}(u.num)       # exact number as a Julia Rational
+_rat(u) = Rational{BigInt}(numval(u))       # exact number as a Julia Rational
 
 # the value of a constant expression as a Julia number, or nothing
 function _numval(u)
     u isa Number && return u
     u isa Sym || return nothing
-    _isnum(u) && return SymJ.isexact(u.num) ? Rational{BigInt}(u.num) : Float64(u.num)
+    _isnum(u) && return SymJ.isexact(numval(u)) ? Rational{BigInt}(numval(u)) : Float64(numval(u))
     isempty(free_symbols(u)) || return nothing
     v = try
         N(u)
@@ -110,14 +110,13 @@ end
 
 # built from symbols and exact numbers with +, * and integer powers
 function _is_ratexpr(u::Sym)
-    k = u.kind
-    k == SymJ.SYMBOL && return true
-    k == SymJ.NUMBER && return SymJ.isexact(u.num)
-    k == SymJ.POW && return _isinteger(u.args[2]) && _is_ratexpr(u.args[1])
-    (k == SymJ.ADD || k == SymJ.MUL) || return false
-    SymJ.isexact(u.num) || return false
-    all(_isinteger, u.exps) || return false
-    all(_is_ratexpr, u.args)
+    issym(u) && return true
+    isnum(u) && return SymJ.isexact(numval(u))
+    ispow(u) && return _isinteger(powexp(u)) && _is_ratexpr(powbase(u))
+    (issum(u) || isprod(u)) || return false
+    SymJ.isexact(nodenum(u)) || return false
+    all(_isinteger, exps(u)) || return false
+    all(_is_ratexpr, subexprs(u))
 end
 
 _all(f, u::AbstractVector) = all(f, u)
@@ -189,20 +188,20 @@ function _posq(u)
         r, i = real(v), imag(v)
         return abs(r) <= 1e-12 * max(1, abs(i)) ? i > 0 : r > 0
     end
-    k = u.kind
-    if k == SymJ.POW
-        e = u.args[2]
-        return _isinteger(e) && isodd(numerator(_rat(e))) ? _posq(u.args[1]) : true
-    elseif k == SymJ.MUL
-        c = u.num
+    if ispow(u)
+        e = powexp(u)
+        return _isinteger(e) && isodd(numerator(_rat(e))) ? _posq(powbase(u)) : true
+    elseif isprod(u)
+        c = coef(u)
         iszero(c) && return false
         isone(c) || return (c > 0) == _posq(u / Sym(c))
-        fs = [a^e for (a, e) in zip(u.args, u.exps)]
+        fs = [a^e for (a, e) in factorpairs(u)]
         length(fs) == 1 && return _posq(fs[1])
         return _posq(fs[1]) == _posq(prod(fs[2:end]))
-    elseif k == SymJ.ADD
-        iszero(u.num) || return u.num > 0
-        return _posq(Sym(u.coefs[1]) * u.args[1])
+    elseif issum(u)
+        iszero(constterm(u)) || return constterm(u) > 0
+        t, c = first(termpairs(u))
+        return _posq(Sym(c) * t)
     end
     true
 end
@@ -212,8 +211,8 @@ end
 # SumBaseQ[u]: u is a sum, or a sum to an odd power
 function _sum_base(u)
     u = _s(u)
-    u.kind == SymJ.ADD && return true
-    u.kind == SymJ.POW && _isinteger(u.args[2]) && isodd(numerator(_rat(u.args[2]))) && _sum_base(u.args[1])
+    issum(u) && return true
+    ispow(u) && _isinteger(powexp(u)) && isodd(numerator(_rat(powexp(u)))) && _sum_base(powbase(u))
 end
 @osrfunc SumBaseQ(u) = _sum_base(u)
 # SplitProduct[f, u]: the list {v, u/v} for the first factor v of u with f[v], else False.
@@ -228,23 +227,22 @@ end
 # LeafCount: the size of the expression tree, as Mathematica counts it (approximately)
 function leafcount(u)
     u isa Sym || return 1
-    k = u.kind
-    k in (SymJ.SYMBOL, SymJ.CONSTANT, SymJ.PARAMETER) && return 1
-    k == SymJ.NUMBER && return _isinteger(u) ? 1 : 3
-    if k == SymJ.ADD
-        n = 1 + (iszero(u.num) ? 0 : 1)
-        for (a, c) in zip(u.args, u.coefs)
+    isnum(u) && return _isinteger(u) ? 1 : 3
+    isleaf(u) && return 1
+    if issum(u)
+        n = 1 + (iszero(constterm(u)) ? 0 : 1)
+        for (a, c) in termpairs(u)
             n += leafcount(a) + (isone(c) ? 0 : 2)
         end
         return n
-    elseif k == SymJ.MUL
-        n = 1 + (isone(u.num) ? 0 : 1)
-        for (a, e) in zip(u.args, u.exps)
+    elseif isprod(u)
+        n = 1 + (isone(coef(u)) ? 0 : 1)
+        for (a, e) in factorpairs(u)
             n += isone(e) ? leafcount(a) : 1 + leafcount(a) + leafcount(e)
         end
         return n
     end
-    1 + sum(leafcount, u.args; init = 0) + sum(leafcount, u.exps; init = 0)
+    1 + sum(leafcount, subexprs(u); init = 0) + sum(leafcount, exps(u); init = 0)
 end
 @osrfunc LeafCount(u) = Sym(leafcount(u))
 
@@ -287,7 +285,7 @@ function _cancels_term(t::Sym, w::Sym)
     q = _rat(r)
     q < -1 // 2 || (q == -1 // 2 && _negative_coefficient(t))
 end
-_negative_coefficient(t::Sym) = _isrational(t) ? _rat(t) < 0 : t.kind == SymJ.MUL && real(t.num) < 0
+_negative_coefficient(t::Sym) = _isrational(t) ? _rat(t) < 0 : isprod(t) && real(coef(t)) < 0
 @osrfunc SumSimplerQ(u, v) = _sumsimplerq(u, v)
 
 # ---- polynomials in x
@@ -305,7 +303,7 @@ function _coeffs(u, x)
 end
 function _coeffs_uncached(u, x)
     x = _s(x)
-    x.kind == SymJ.SYMBOL && !_maybe_poly(_s(u), x) && return nothing
+    issym(x) && !_maybe_poly(_s(u), x) && return nothing
     u = expand(_s(u))
     has(u, x) || return Sym[u]
     if _power_of_symbol(x) !== nothing
@@ -330,8 +328,8 @@ end
 # SymJ's Poly(u, b^k) took b^k literally until SymJ #291, and threw for g^2 x^4 + 2 f g
 # x^2 + f^2 in x^2 ("the coefficient g^2 x^4 + f^2 depends on it"): Coefficient, PolyQ and the like were
 # wrong there, and each throw cost ~1 ms at the search's stack depth (3,800 in 200 s).
-_power_of_symbol(x::Sym) = (x.kind == SymJ.POW && x.args[1].kind == SymJ.SYMBOL && _isinteger(x.args[2]) && _rat(x.args[2]) > 1) ?
-    (x.args[1], Int(_rat(x.args[2]))) : nothing
+_power_of_symbol(x::Sym) = (ispow(x) && issym(powbase(x)) && _isinteger(powexp(x)) && _rat(powexp(x)) > 1) ?
+    (powbase(x), Int(_rat(powexp(x)))) : nothing
 # x = b^k and u is not a polynomial in x: not one in b, or with a power of b that is not a
 # multiple of k
 function _not_poly_in_power(u::Sym, x::Sym)
@@ -347,12 +345,12 @@ end
 function _power_of(t::Sym, b::Sym)
     has(t, b) || return 0
     isequal(t, b) && return 1
-    if t.kind == SymJ.POW
-        return isequal(t.args[1], b) && _isinteger(t.args[2]) ? _rat(t.args[2]) : nothing
+    if ispow(t)
+        return isequal(powbase(t), b) && _isinteger(powexp(t)) ? _rat(powexp(t)) : nothing
     end
-    t.kind == SymJ.MUL || return nothing
+    isprod(t) || return nothing
     e = 0
-    for (a, x) in zip(t.args, t.exps)
+    for (a, x) in factorpairs(t)
         has(a, b) || continue
         (isequal(a, b) && _isinteger(x)) || return nothing
         e += _rat(x)
@@ -365,16 +363,15 @@ end
 # time of guards on trig integrands (PolyQ, LinearQ: 500 calls, 2.7 s for one problem).
 function _maybe_poly(u::Sym, x::Sym)
     has(u, x) || return true
-    k = u.kind
-    k == SymJ.SYMBOL && return true
-    k == SymJ.FN && return false
-    if k == SymJ.POW
-        e = u.args[2]
-        return _isinteger(e) && _rat(e) >= 0 && _maybe_poly(u.args[1], x)
+    issym(u) && return true
+    isfn(u) && return false
+    if ispow(u)
+        e = powexp(u)
+        return _isinteger(e) && _rat(e) >= 0 && _maybe_poly(powbase(u), x)
     end
-    for (i, a) in enumerate(u.args)
-        if k == SymJ.MUL && has(a, x)
-            e = u.exps[i]
+    for (i, a) in enumerate(subexprs(u))
+        if isprod(u) && has(a, x)
+            e = exps(u)[i]
             (_isinteger(e) && _rat(e) >= 0) || return false
         end
         _maybe_poly(a, x) || return false
@@ -383,18 +380,18 @@ function _maybe_poly(u::Sym, x::Sym)
 end
 
 function _coeffs_slow(u, x, d)
-    terms = u.kind == SymJ.ADD ? [Sym(c) * a for (a, c) in zip(u.args, u.coefs)] : Sym[u]
-    u.kind == SymJ.ADD && !iszero(u.num) && push!(terms, Sym(u.num))
+    terms = issum(u) ? [Sym(c) * a for (a, c) in termpairs(u)] : Sym[u]
+    issum(u) && !iszero(constterm(u)) && push!(terms, Sym(constterm(u)))
     cs = fill(SymJ.ZERO, d + 1)
     for t in terms
         k = 0
         if t == x
             k = 1
-        elseif t.kind == SymJ.POW && t.args[1] == x
-            k = Int(_rat(t.args[2]))
-        elseif t.kind == SymJ.MUL
-            i = findfirst(==(x), t.args)
-            i === nothing || (k = Int(_rat(t.exps[i])))
+        elseif ispow(t) && powbase(t) == x
+            k = Int(_rat(powexp(t)))
+        elseif isprod(t)
+            i = findfirst(==(x), bases(t))
+            i === nothing || (k = Int(_rat(exps(t)[i])))
         end
         cs[k+1] += k == 0 ? t : t / x^k
     end
@@ -408,8 +405,8 @@ FUNCS["PolyQ"] = function (u, x, n = nothing)
     # positive integer), or for other v, coefficients in x^v free of x. (Not "free of
     # the subterm x^n": (1 + a x)/(1 - a x) was a polynomial of degree 0 in x^2, and
     # 1.1.3.7 #12 expanded it again and again.)
-    if x.kind == SymJ.POW && x.args[1].kind == SymJ.SYMBOL && n === nothing
-        b, v = x.args
+    if ispow(x) && issym(powbase(x)) && n === nothing
+        b, v = base_exp(x)
         if _isinteger(v) && _rat(v) > 0
             cs = _coeffs(u, b)
             (cs === nothing || any(c -> has(c, b), cs)) && return false
@@ -441,7 +438,7 @@ function _monomialq(u, x)
     has(v, x) || return false
     w = FUNCS["NonfreeFactors"](v, x)
     isequal(w, x) && return true
-    w.kind == SymJ.POW && isequal(w.args[1], x) && !has(w.args[2], x)
+    ispow(w) && isequal(powbase(w), x) && !has(powexp(w), x)
 end
 @osrfunc MonomialQ(u, x) = u isa AbstractVector ? all(v -> _monomialq(v, x), u) : _monomialq(u, x)
 # Expon[u, x]: the degree of the polynomial u in x; Expon[u, x, Min], the lowest power of
@@ -462,15 +459,15 @@ end
 function _exponent_in(t::Sym, x::Sym)
     has(t, x) || return 0 // 1
     isequal(t, x) && return 1 // 1
-    if t.kind == SymJ.POW
-        b, e = t.args
+    if ispow(t)
+        b, e = base_exp(t)
         isequal(b, x) && _isrational(e) && return _rat(e)
         _isinteger(e) && (k = _exponent_in(b, x); k !== nothing) && return k * _rat(e)
         return nothing
     end
-    if t.kind == SymJ.MUL
+    if isprod(t)
         k = 0 // 1
-        for (a, e) in zip(t.args, t.exps)
+        for (a, e) in factorpairs(t)
             has(a, x) || continue
             _isrational(e) || return nothing
             ka = _exponent_in(a, x); ka === nothing && return nothing
@@ -501,10 +498,10 @@ FUNCS["Coeff"] = FUNCS["Coefficient"]
 # power that is not an integer (as a power, or as a factor of a product)
 _negroot(b::Sym, e::Sym) = _isrational(b) && _rat(b) < 0 && _isrational(e) && !_isinteger(e)
 function _complex_free(u::Sym)
-    isreal(u.num) || return false
-    u.kind == SymJ.ADD && !all(isreal, u.coefs) && return false
-    u.kind == SymJ.POW && _negroot(u.args[1], u.args[2]) && return false
-    u.kind == SymJ.MUL && any(((b, e),) -> _negroot(b, e), zip(u.args, u.exps)) && return false
-    all(_complex_free, u.args) && all(_complex_free, u.exps)
+    isreal(nodenum(u)) || return false
+    issum(u) && !all(isreal, termcoefs(u)) && return false
+    ispow(u) && _negroot(powbase(u), powexp(u)) && return false
+    isprod(u) && any(((b, e),) -> _negroot(b, e), factorpairs(u)) && return false
+    allchild(_complex_free, u)
 end
 FUNCS["ComplexFreeQ"] = u -> u isa AbstractVector ? all(v -> _complex_free(_s(v)), u) : _complex_free(_s(u))

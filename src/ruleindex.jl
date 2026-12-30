@@ -32,8 +32,8 @@ _has_inert(p) = p isa AbstractVector && !isempty(p) &&
 _inert_pattern(r) = (p = r.pattern; p isa AbstractVector && length(p) >= 2 && _has_inert(p[2]))
 
 const _PNodeT = SymJ._PNode
-_pnode_heads!(out::Set{Symbol}, s::Sym) = (s.kind == SymJ.FN && push!(out, s.name);
-    foreach(a -> _pnode_heads!(out, a), s.args); foreach(a -> _pnode_heads!(out, a), s.exps); out)
+_pnode_heads!(out::Set{Symbol}, s::Sym) = (isfn(s) && push!(out, fnname(s));
+    eachchild(a -> _pnode_heads!(out, a), s); out)
 
 # the function names a pattern node can match only in a subject that has them
 function _needed_heads!(out::Set{Symbol}, p::_PNodeT)
@@ -78,12 +78,12 @@ end
 # the bits of the functions in u
 function _head_mask(u::Sym, bits::Dict{Symbol,Int})
     m = UInt128(0)
-    if u.kind == SymJ.FN
-        b = get(bits, u.name, -1)
+    if isfn(u)
+        b = get(bits, fnname(u), -1)
         b >= 0 && (m |= UInt128(1) << b)
     end
-    for a in u.args; m |= _head_mask(a, bits); end
-    for a in u.exps; m |= _head_mask(a, bits); end
+    for a in subexprs(u); m |= _head_mask(a, bits); end
+    for a in exps(u); m |= _head_mask(a, bits); end
     m
 end
 _may_match(ix::RuleIndex, i::Int, m::UInt128) = ix.masks[i] & ~m == 0
@@ -146,8 +146,8 @@ function _algebraic_pattern(p, inexp::Bool, free, poly)
 end
 # u has a power with x in its exponent or a function of x
 _transcendental(u::Sym) =
-    (u.kind == SymJ.FN && has(u, X)) || (u.kind == SymJ.POW && has(u.args[2], X)) ||
-    any(e -> has(e, X), u.exps) || any(_transcendental, u.args)
+    (isfn(u) && has(u, X)) || (ispow(u) && has(powexp(u), X)) ||
+    any(e -> has(e, X), exps(u)) || any(_transcendental, subexprs(u))
 
 # Int[k1 k2 … kn] with each k a sum, a function, or a power of one with a slot or number
 # for exponent: each k matches one factor of the integrand, so the pattern matches a
@@ -170,7 +170,7 @@ _one_factor(k) = _one_factor_base(k) ||
     (k isa AbstractVector && length(k) == 3 && k[1] == "Power" && _one_factor_base(k[2]) && (k[3] isa AbstractString || k[3] isa Number)) ||
     (k isa AbstractVector && length(k) == 2 && k[1] == "Sqrt" && _one_factor_base(k[2]))
 _one_factor_base(k) = k isa AbstractVector && !isempty(k) && k[1] isa AbstractString && !(k[1] in ("Multiply", "Power", "Sqrt"))
-_nfactors(u::Sym) = u.kind == SymJ.MUL ? length(u.args) : 1
+_nfactors(u::Sym) = isprod(u) ? length(bases(u)) : 1
 
 # for testing the index: when set, _int also matches the rules the index skips, and counts
 # (in INDEX_MISSES) those whose pattern matched after all

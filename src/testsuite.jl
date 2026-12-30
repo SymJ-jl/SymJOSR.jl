@@ -81,8 +81,8 @@ function _exact_zero(d, qs)
 end
 
 # a function other than log: evaluated at floats (see _verify_at)
-_has_special(e::Sym) = (e.kind == SymJ.FN && e.name !== :log) ||
-    any(_has_special, e.args) || any(_has_special, e.exps)
+_has_special(e::Sym) = (isfn(e) && fnname(e) !== :log) ||
+    anychild(_has_special, e)
 
 # true (agreement at `points` points), false (a disagreement), or nothing (too few
 # points). `fair`: values positive for the first tries, then of either sign; otherwise
@@ -98,7 +98,7 @@ function _verify_at(d, f, syms, zs, bs, points, rng, fair, floats)
         # ~10 s for a ₂F₁ and did not finish for incomplete gammas of complex arguments,
         # or for sqrt(a + b asin(c x)) where c x > 1
         qs = [s => Sym((signed && rand(rng, Bool) ? -v : v) // 997) for (s, v) in zip(syms, vs) if v != 997]
-        ps = floats ? [s => Sym(Float64(v.num)) for (s, v) in qs] : qs
+        ps = floats ? [s => Sym(Float64(numval(v))) for (s, v) in qs] : qs
         length(ps) == length(syms) || continue
         all(b -> _positive_at(b, ps, floats), bs) || continue
         any(z -> _on_cut(z, ps, floats), zs) && (signed = true; continue)
@@ -114,23 +114,21 @@ end
 
 # the last arguments (z) of the ₂F₁s in e
 function _hyp_args!(out, e::Sym)
-    e.kind == SymJ.FN && e.name === :_₂F₁ && push!(out, e.args[end])
-    foreach(a -> _hyp_args!(out, a), e.args)
-    foreach(a -> _hyp_args!(out, a), e.exps)
+    isfn(e, :_₂F₁) && push!(out, fnargs(e)[end])
+    eachchild(a -> _hyp_args!(out, a), e)
     out
 end
 
 # the bases of the powers in e with an exponent that is not an integer
 function _frac_bases!(out, e::Sym)
-    if e.kind == SymJ.POW
-        _isinteger(e.args[2]) || push!(out, e.args[1])
-    elseif e.kind == SymJ.MUL
-        for (b, x) in zip(e.args, e.exps)
+    if ispow(e)
+        _isinteger(powexp(e)) || push!(out, powbase(e))
+    elseif isprod(e)
+        for (b, x) in factorpairs(e)
             _isinteger(x) || push!(out, b)
         end
     end
-    foreach(a -> _frac_bases!(out, a), e.args)
-    foreach(a -> _frac_bases!(out, a), e.exps)
+    eachchild(a -> _frac_bases!(out, a), e)
     out
 end
 
@@ -269,28 +267,28 @@ end
 # sec(i u) = sech(u), csc(i u) = -i csch(u), for u free of i
 const _IMAG_HYP = Dict(:sin => (:sinh, 1), :cos => (:cosh, 0), :tan => (:tanh, 1),
                        :cot => (:coth, -1), :sec => (:sech, 0), :csc => (:csch, -1))
-_has_i(u::Sym) = !isreal(u.num) || (u.kind == SymJ.ADD && !all(isreal, u.coefs)) ||
-    (u.kind == SymJ.POW && _negroot(u.args[1], u.args[2])) ||
-    (u.kind == SymJ.MUL && any(((b, k),) -> _negroot(b, k), zip(u.args, u.exps))) ||
-    any(_has_i, u.args) || any(_has_i, u.exps)
+_has_i(u::Sym) = !isreal(nodenum(u)) || (issum(u) && !all(isreal, termcoefs(u))) ||
+    (ispow(u) && _negroot(powbase(u), powexp(u))) ||
+    (isprod(u) && any(((b, k),) -> _negroot(b, k), factorpairs(u))) ||
+    anychild(_has_i, u)
 function _imag_to_hyp(u::Sym)
-    isempty(u.args) && return u
-    v = SymJ._rw_parts(_imag_to_hyp, u)
-    if v.kind == SymJ.FN && haskey(_IMAG_HYP, v.name) && length(v.args) == 1
-        w = expand(v.args[1] / Sym(im))
+    isatom(u) && return u
+    v = mapparts(_imag_to_hyp, u)
+    if isfn1(v, _IMAG_HYP)
+        w = expand(fnarg(v) / Sym(im))
         if !_has_i(w)
-            h, k = _IMAG_HYP[v.name]
+            h, k = _IMAG_HYP[fnname(v)]
             return Sym(im)^k * apply_function(h, Sym[w])
         end
     end
     # the integrals: Ci(i w) = Chi(w) + iπ/2 (Re w > 0), Si(i w) = i Shi(w), Chi(i w) =
     # Ci(w) + iπ/2, Shi(i w) = i Si(w)
-    if v.kind == SymJ.FN && v.name in (:cosint, :sinint, :coshint, :sinhint) && length(v.args) == 1
-        w = expand(v.args[1] / Sym(im))
+    if isfn1(v, (:cosint, :sinint, :coshint, :sinhint))
+        w = expand(fnarg(v) / Sym(im))
         if !_has_i(w)
-            v.name === :cosint && return apply_function(:coshint, Sym[w]) + Sym(im) * SymJ.PI / 2
-            v.name === :sinint && return Sym(im) * apply_function(:sinhint, Sym[w])
-            v.name === :coshint && return apply_function(:cosint, Sym[w]) + Sym(im) * SymJ.PI / 2
+            fnname(v) === :cosint && return apply_function(:coshint, Sym[w]) + Sym(im) * SymJ.PI / 2
+            fnname(v) === :sinint && return Sym(im) * apply_function(:sinhint, Sym[w])
+            fnname(v) === :coshint && return apply_function(:cosint, Sym[w]) + Sym(im) * SymJ.PI / 2
             return Sym(im) * apply_function(:sinint, Sym[w])
         end
     end

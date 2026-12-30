@@ -5,25 +5,24 @@
 
 # Mathematica's parts of u, as Scan and Map see them: the terms of a sum, the factors of a
 # product (each with its power), the base and exponent of a power, a function's arguments
-_parts(u::Sym) = u.kind == SymJ.ADD ? _terms(u) : u.kind == SymJ.MUL ? _factors(u) : u.args
+_parts(u::Sym) = issum(u) ? _terms(u) : isprod(u) ? _factors(u) : subexprs(u)
 # u with f applied to each of its parts
-_map_parts(f, u::Sym) = u.kind == SymJ.ADD ? sum(f, _terms(u); init = SymJ.ZERO) :
-    u.kind == SymJ.MUL ? prod(f, _factors(u); init = SymJ.ONE) : SymJ._rw_parts(f, u)
+_map_parts(f, u::Sym) = issum(u) ? sum(f, _terms(u); init = SymJ.ZERO) :
+    isprod(u) ? prod(f, _factors(u); init = SymJ.ONE) : mapparts(f, u)
 
-_atomq(u::Sym) = isempty(u.args)
 # FractionalPowerQ[u]: a power with a rational, non-integer exponent
-_fractional_power(u::Sym) = u.kind == SymJ.POW && _isrational(u.args[2]) && !_isinteger(u.args[2])
+_fractional_power(u::Sym) = ispow(u) && _isrational(powexp(u)) && !_isinteger(powexp(u))
 # CalculusQ[u]: an unevaluated integral, derivative, substitution
-_calculusq(u::Sym) = u.kind == SymJ.FN && u.name in (:Int, :Derivative, :Subst, :Unintegrable, :CannotIntegrate)
+_calculusq(u::Sym) = isfn(u, (:Int, :Derivative, :Subst, :Unintegrable, :CannotIntegrate))
 
 # FractionalPowerOfLinear[u, n, v, x]: (n, v) with n the least common multiple of n and
 # the denominators of u's fractional powers of the linear v (false: not yet found), or
 # false when u has a fractional power of another linear function, or calculus
 function _fractional_power_of_linear(u::Sym, n, v, x::Sym)
-    (_atomq(u) || !has(u, x)) && return (n, v)
+    (isatom(u) || !has(u, x)) && return (n, v)
     _calculusq(u) && return false
-    if _fractional_power(u) && _linear_in(u.args[1], x) && (v === false || _eq(u.args[1], v))
-        return (lcm(denominator(_rat(u.args[2])), n), u.args[1])
+    if _fractional_power(u) && _linear_in(powbase(u), x) && (v === false || _eq(powbase(u), v))
+        return (lcm(denominator(_rat(powexp(u))), n), powbase(u))
     end
     lst = (n, v)
     for p in _parts(u)
@@ -35,8 +34,8 @@ end
 
 # SubstForFractionalPower[u, v, n, w, x]: u with v^(m/n) as x^m and x as w
 function _subst_for_fractional_power(u::Sym, v, n, w, x::Sym)
-    _atomq(u) && return isequal(u, x) ? w : u
-    _fractional_power(u) && _eq(u.args[1], v) && return x^(n * u.args[2])
+    isatom(u) && return isequal(u, x) ? w : u
+    _fractional_power(u) && _eq(powbase(u), v) && return x^(n * powexp(u))
     _map_parts(p -> _subst_for_fractional_power(p, v, n, w, x), u)
 end
 
@@ -57,13 +56,13 @@ FUNCS["SubstForFractionalPowerOfLinear"] = (u, x) -> _subst_for_fractional_power
 # SubstForFractionalPowerQ[u, v, x]: the substitution x = v^(1/n) leaves each fractional
 # power of u a power of a function of v
 function _subst_for_fractional_power_q(u::Sym, v, x::Sym)
-    (_atomq(u) || !has(u, x)) && return true
+    (isatom(u) || !has(u, x)) && return true
     _fractional_power(u) && return _subst_for_fractional_power_auxq(u, v, x)
     all(p -> _subst_for_fractional_power_q(p, v, x), _parts(u))
 end
 function _subst_for_fractional_power_auxq(u::Sym, v, x::Sym)
-    _atomq(u) && return false
-    _fractional_power(u) && _eq(u.args[1], v) && return true
+    isatom(u) && return false
+    _fractional_power(u) && _eq(powbase(u), v) && return true
     any(p -> _subst_for_fractional_power_auxq(p, v, x), _parts(u))
 end
 FUNCS["SubstForFractionalPowerQ"] = (u, v, x) -> _subst_for_fractional_power_q(_s(u), _s(v), _s(x))
@@ -72,12 +71,12 @@ FUNCS["SubstForFractionalPowerQ"] = (u, v, x) -> _subst_for_fractional_power_q(_
 # (circular or hyperbolic), G a tangent or cotangent, v linear: those, t = tan v makes no
 # simpler
 function _try_pure_tan_subst(u::Sym, x::Sym)
-    (u.kind == SymJ.FN && u.name in (:atan, :acot, :atanh, :acoth) && length(u.args) == 1) || return true
-    w = FUNCS["NonfreeFactors"](u.args[1], x)                  # a + b G[v]
+    isfn1(u, (:atan, :acot, :atanh, :acoth)) || return true
+    w = FUNCS["NonfreeFactors"](fnarg(u), x)                  # a + b G[v]
     ts = filter(t -> has(t, x), _terms(w))
     length(ts) == 1 || return true
     g = FUNCS["NonfreeFactors"](ts[1], x)                     # G[v]
-    !(g.kind == SymJ.FN && g.name in (:tan, :cot, :tanh, :coth) && length(g.args) == 1 && _linear_in(g.args[1], x))
+    !(isfn1(g, (:tan, :cot, :tanh, :coth)) && _linear_in(fnarg(g), x))
 end
 FUNCS["TryPureTanSubst"] = (u, x) -> _try_pure_tan_subst(_s(u), _s(x))
 
@@ -87,7 +86,7 @@ function _qol_parts(u::Sym, x::Sym)
     has(u, x) || return (u, SymJ.ZERO, SymJ.ONE, SymJ.ZERO)
     C(v, k) = FUNCS["Coefficient"](v, x, Sym(k))
     _linear_in(u, x) && return (C(u, 0), C(u, 1), SymJ.ONE, SymJ.ZERO)
-    if u.kind == SymJ.MUL
+    if isprod(u)
         a = FUNCS["FreeFactors"](u, x)
         if !isone(a)
             p = _qol_parts(FUNCS["NonfreeFactors"](u, x), x)
@@ -96,22 +95,22 @@ function _qol_parts(u::Sym, x::Sym)
         fs = _factors(u)
         if length(fs) == 2
             for (n, d) in ((fs[1], fs[2]), (fs[2], fs[1]))
-                if d.kind == SymJ.POW && _eq(d.args[2], -1) && _linear_in(n, x) && _linear_in(d.args[1], x)
-                    return (C(n, 0), C(n, 1), C(d.args[1], 0), C(d.args[1], 1))
+                if ispow(d) && _eq(powexp(d), -1) && _linear_in(n, x) && _linear_in(powbase(d), x)
+                    return (C(n, 0), C(n, 1), C(powbase(d), 0), C(powbase(d), 1))
                 end
             end
         end
         return nothing
     end
-    if u.kind == SymJ.ADD
+    if issum(u)
         ts = _terms(u)
         a = sum(filter(t -> !has(t, x), ts); init = SymJ.ZERO)
         iszero(a) && return nothing
         p = _qol_parts(u - a, x)
         return p === nothing ? nothing : (p[1] + a * p[3], p[2] + a * p[4], p[3], p[4])
     end
-    if u.kind == SymJ.POW && _eq(u.args[2], -1)
-        p = _qol_parts(u.args[1], x)
+    if ispow(u) && _eq(powexp(u), -1)
+        p = _qol_parts(powbase(u), x)
         return p === nothing ? nothing : (p[3], p[4], p[1], p[2])
     end
     nothing
@@ -125,10 +124,10 @@ end
 # FractionalPowerOfQuotientOfLinears[u, n, v, x], as FractionalPowerOfLinear for powers of
 # a quotient of linear functions that is not linear
 function _fractional_power_of_qol(u::Sym, n, v, x::Sym)
-    (_atomq(u) || !has(u, x)) && return (n, v)
+    (isatom(u) || !has(u, x)) && return (n, v)
     _calculusq(u) && return false
-    if _fractional_power(u) && _qolq(u.args[1], x) && !_linear_in(u.args[1], x) && (v === false || _eq(u.args[1], v))
-        return (lcm(denominator(_rat(u.args[2])), n), u.args[1])
+    if _fractional_power(u) && _qolq(powbase(u), x) && !_linear_in(powbase(u), x) && (v === false || _eq(powbase(u), v))
+        return (lcm(denominator(_rat(powexp(u))), n), powbase(u))
     end
     lst = (n, v)
     for p in _parts(u)

@@ -24,7 +24,7 @@ struct DerivFn
 end
 
 _symfunction(f::SymFunction) = f
-_symfunction(f::Sym) = f.kind == SymJ.SYMBOL ? SymFunction(Symbol(string(f))) :
+_symfunction(f::Sym) = issym(f) ? SymFunction(Symbol(string(f))) :
     throw(OSRError("Derivative: $f is not a function"))
 _symfunction(f) = throw(OSRError("Derivative: $f is not a function"))
 
@@ -53,8 +53,8 @@ function _order_fn(f::SymFunction)
     nm
 end
 # (n, f) for u = ∂f(n, a), else nothing
-_order_parts(u::Sym) = (u.kind == SymJ.FN && haskey(_ORDER_FNS, u.name) && length(u.args) == 2) ?
-    (u.args[1], SymFunction(_ORDER_FNS[u.name])) : nothing
+_order_parts(u::Sym) = (isfn(u, _ORDER_FNS) && length(fnargs(u)) == 2) ?
+    (fnargs(u)[1], SymFunction(_ORDER_FNS[fnname(u)])) : nothing
 
 # Apply[h, {args…}], h[args…] with h a value: a bound head, Derivative[n], Derivative[n][f]
 SPECIAL["Apply"] = function (as, c::Ctx)
@@ -72,7 +72,7 @@ SPECIAL["Apply"] = function (as, c::Ctx)
         return _fderiv(h.f, h.n, vs[1])
     elseif h isa SymFunction
         return h(vs...)
-    elseif h isa Sym && h.kind == SymJ.SYMBOL         # a name read from a test problem
+    elseif h isa Sym && issym(h)         # a name read from a test problem
         return SymFunction(Symbol(string(h)))(vs...)
     end
     _applyhead(h, vs)
@@ -114,21 +114,21 @@ end
 
 # an unknown function, as SymJ has it (no FUNCTION_RULES entry: it differentiates one by
 # the chain rule), other than the inert functions of RUBI's answers (AppellF1, Int)
-_unknown_fn(u::Sym) = u.kind == SymJ.FN && !haskey(SymJ.FUNCTION_RULES, u.name) &&
-    !(u.name in _INERT_FNS)
+_unknown_fn(u::Sym) = isfn(u) && !haskey(SymJ.FUNCTION_RULES, fnname(u)) &&
+    !(fnname(u) in _INERT_FNS)
 const _INERT_FNS = Set{Symbol}([values(FUNCTION_NAMES)..., :Int, :Unintegrable, :CannotIntegrate])
 
 # (n, f) for u = f^(n)(x), n ≥ 1 or an order ∂f(n, x) has, f unknown, else nothing
 function _fderiv_parts(u)
     u isa Sym || return nothing
     o = _order_parts(u)
-    o === nothing || return isequal(u.args[2], X) ? o : nothing
+    o === nothing || return isequal(fnargs(u)[2], X) ? o : nothing
     n = 0
-    while u.kind == SymJ.FN && u.name === :Derivative && length(u.args) == 2 && isequal(u.args[2], X)
-        u, n = u.args[1], n + 1
+    while isfn(u, :Derivative) && length(fnargs(u)) == 2 && isequal(fnargs(u)[2], X)
+        u, n = fnargs(u)[1], n + 1
     end
-    n >= 1 && _unknown_fn(u) && length(u.args) == 1 && isequal(u.args[1], X) || return nothing
-    (n, SymFunction(u.name))
+    n >= 1 && _unknown_fn(u) && length(fnargs(u)) == 1 && isequal(fnarg(u), X) || return nothing
+    (n, SymFunction(fnname(u)))
 end
 _isfderiv(u) = _fderiv_parts(u) !== nothing
 
@@ -175,29 +175,28 @@ function _concrete_functions(u::Sym, r::Sym)
     end
     _with_functions(u, fs), _with_functions(r, fs)
 end
-_has_order(u::Sym) = _order_parts(u) !== nothing || any(_has_order, u.args) || any(_has_order, u.exps)
+_has_order(u::Sym) = _order_parts(u) !== nothing || anychild(_has_order, u)
 function _unknown_names!(out, u::Sym)
-    _unknown_fn(u) && push!(out, u.name)
+    _unknown_fn(u) && push!(out, fnname(u))
     o = _order_parts(u)
     o === nothing || push!(out, o[2].name)
-    foreach(a -> _unknown_names!(out, a), u.args)
-    foreach(a -> _unknown_names!(out, a), u.exps)
+    eachchild(a -> _unknown_names!(out, a), u)
     out
 end
 function _with_functions(u::Sym, fs)
-    isempty(u.args) && return u
-    if u.kind == SymJ.FN
-        as = Sym[_with_functions(a, fs) for a in u.args]
+    isatom(u) && return u
+    if isfn(u)
+        as = Sym[_with_functions(a, fs) for a in fnargs(u)]
         o = _order_parts(u)
         if o !== nothing && haskey(fs, o[2].name)
             return fs[o[2].name](as[2], as[1])
         end
-        F = get(fs, u.name, nothing)
+        F = get(fs, fnname(u), nothing)
         F === nothing || return F(only(as))
-        u.name === :Derivative && return _derivative_of(as)
-        return apply_function(u.name, as)
+        fnname(u) === :Derivative && return _derivative_of(as)
+        return apply_function(fnname(u), as)
     end
-    SymJ._rw_parts(a -> _with_functions(a, fs), u)
+    mapparts(a -> _with_functions(a, fs), u)
 end
 # Derivative(e, t) and Derivative(e, t, a) of a known e: diff(e, t), at a
 function _derivative_of(as)

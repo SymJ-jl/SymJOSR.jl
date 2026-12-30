@@ -45,6 +45,27 @@ end
     @test F["EqQ"]((a^2 - b^2) / (a - b), a + b) && !F["EqQ"](b * c - a * d, 0)
 end
 
+@testset "the parts of an expression" begin
+    X = S.X
+    kinds = (S.isnum, S.issym, S.issum, S.isprod, S.ispow, S.isfn)
+    for (u, k) in (Sym(3) => S.isnum, X => S.issym, a + X => S.issum, 3X^2 => S.isprod, a / b => S.isprod,
+                   X^2 => S.ispow, sqrt(X) => S.ispow, exp(X) => S.ispow, 1 / X => S.ispow, sin(X) => S.isfn)
+        @test [f(u) for f in kinds] == [f === k for f in kinds]
+    end
+    @test S.isleaf(Sym(pi)) && S.isleaf(X) && S.isleaf(Sym(3)) && !S.isleaf(sin(X))
+    @test S.base_exp(X^a) == (X, a) && S.base_exp(1 / X) == (X, -1) && S.base_exp(a + X) == (a + X, 1)
+    @test S.isfn(sin(X), :sin) && S.isfn1(sin(X), (:sin, :cos)) && S.isfn1(sin(X), Dict(:sin => 1))
+    @test !S.isfn(sin(X), :cos) && !S.isfn(X, :sin)
+    @test S.fnname(sin(X)) === :sin && S.fnarg(sin(X)) == X
+    u, v = 3a^2 * b / X, 2a - 5X + 7
+    @test Sym(S.coef(u)) * prod(p^e for (p, e) in S.factorpairs(u)) == u
+    @test Set(S.allfactorpairs(u)) == Set([(a, Sym(2)), (b, Sym(1)), (X, Sym(-1))])
+    @test S.allfactorpairs(X^2) == [(X, Sym(2))] && S.allfactorpairs(v) == [(v, Sym(1))]
+    @test Sym(S.constterm(v)) + sum(Sym(k) * t for (t, k) in S.termpairs(v)) == v
+    @test S.anychild(==(a), X^a) && !S.anychild(==(b), X^a) && S.allchild(S.issym, X^a)
+    @test S.mapparts(p -> p == X ? b : p, a + X) == a + b
+end
+
 @testset "structural predicates" begin
     F = S.FUNCS
     X = S.X

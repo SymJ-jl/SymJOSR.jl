@@ -30,19 +30,19 @@ end
 
 # the trig factor f(v)^k of a product (k an integer), as (family, v, (a, b)), or nothing
 function _trig_factor(b::Sym, e::Sym)
-    (b.kind == SymJ.FN && haskey(_TRIG_SC, b.name) && length(b.args) == 1 && _isinteger(e)) || return nothing
+    (isfn1(b, _TRIG_SC) && _isinteger(e)) || return nothing
     k = Int(_rat(e))
-    s, c = _TRIG_SC[b.name]
-    (_hyperbolic_name(b.name), b.args[1], (k * s, k * c))
+    s, c = _TRIG_SC[fnname(b)]
+    (_hyperbolic_name(fnname(b)), fnarg(b), (k * s, k * c))
 end
 
 # u with each product of trig or hyperbolic functions in Mathematica's form
 function _trig_canonical(u::Sym)
-    isempty(u.args) && return u
-    if u.kind == SymJ.MUL || u.kind == SymJ.POW
-        bs, es = u.kind == SymJ.MUL ? (u.args, u.exps) : ([u.args[1]], [u.args[2]])
+    isatom(u) && return u
+    if isprod(u) || ispow(u)
+        bs, es = isprod(u) ? (bases(u), exps(u)) : ([powbase(u)], [powexp(u)])
         groups = Dict{Tuple{Bool,Sym},Vector{Int}}()     # (hyperbolic, argument) => [A, B, count, negative]
-        rest = u.kind == SymJ.MUL ? Sym(u.num) : SymJ.ONE
+        rest = isprod(u) ? Sym(coef(u)) : SymJ.ONE
         for (b, e) in zip(bs, es)
             t = _trig_factor(b, e)
             if t === nothing
@@ -54,11 +54,11 @@ function _trig_canonical(u::Sym)
             g[1] += a; g[2] += c; g[3] += 1; g[4] |= _rat(e) < 0
         end
         # unchanged unless two functions of one argument meet, or one has a negative power
-        any(g -> g[3] > 1 || g[4] == 1, values(groups)) || return SymJ._rw_parts(_trig_canonical, u)
+        any(g -> g[3] > 1 || g[4] == 1, values(groups)) || return mapparts(_trig_canonical, u)
         for ((h, v), g) in groups
             rest *= _trig_form(g[1], g[2], v, h ? _HYP_NAMES : _TRIG_NAMES)
         end
         return rest
     end
-    SymJ._rw_parts(_trig_canonical, u)
+    mapparts(_trig_canonical, u)
 end

@@ -1,20 +1,20 @@
 # Sums and products: RUBI's IntSum, IntTerm and the free/nonfree parts of an expression
 # (IntegrationUtilityFunctions.m, RUBI 4.16.1).
 
-_terms(u::Sym) = u.kind == SymJ.ADD ?
-    vcat(Sym[Sym(c) * a for (a, c) in zip(u.args, u.coefs)], iszero(u.num) ? Sym[] : Sym[Sym(u.num)]) : Sym[u]
+_terms(u::Sym) = issum(u) ?
+    vcat(Sym[Sym(c) * a for (a, c) in termpairs(u)], iszero(constterm(u)) ? Sym[] : Sym[Sym(constterm(u))]) : Sym[u]
 function _factors(u::Sym)
-    u.kind == SymJ.MUL || return Sym[u]
-    fs = Sym[a^e for (a, e) in zip(u.args, u.exps)]
-    isone(u.num) || pushfirst!(fs, Sym(u.num))
+    isprod(u) || return Sym[u]
+    fs = Sym[a^e for (a, e) in factorpairs(u)]
+    isone(coef(u)) || pushfirst!(fs, Sym(coef(u)))
     fs
 end
 _free(u, x) = !has(_s(u), _s(x))
 
-@osrfunc SumQ(u) = u isa Sym && u.kind == SymJ.ADD
-@osrfunc ProductQ(u) = u isa Sym && u.kind == SymJ.MUL
-@osrfunc PowerQ(u) = u isa Sym && u.kind == SymJ.POW
-@osrfunc AtomQ(u) = !(u isa AbstractVector) && (!(u isa Sym) || u.kind in (SymJ.NUMBER, SymJ.SYMBOL, SymJ.CONSTANT, SymJ.PARAMETER))
+@osrfunc SumQ(u) = u isa Sym && issum(u)
+@osrfunc ProductQ(u) = u isa Sym && isprod(u)
+@osrfunc PowerQ(u) = u isa Sym && ispow(u)
+@osrfunc AtomQ(u) = !(u isa AbstractVector) && (!(u isa Sym) || isleaf(u))
 @osrfunc FreeTerms(u, x) = sum(t for t in _terms(_s(u)) if _free(t, x); init = SymJ.ZERO)
 @osrfunc NonfreeTerms(u, x) = sum(t for t in _terms(_s(u)) if !_free(t, x); init = SymJ.ZERO)
 @osrfunc FreeFactors(u, x) = prod(f for f in _factors(_s(u)) if _free(f, x); init = SymJ.ONE)
@@ -27,15 +27,15 @@ _intsum(u::Sym) = FUNCS["FreeTerms"](u, X) * X + _intterm(FUNCS["NonfreeTerms"](
 # IntTerm[u, x]: c*(a + b*x)^m in closed form, a sum term by term, else c*Int[v, x]
 function _intterm(u::Sym)
     iszero(u) && return SymJ.ZERO
-    u.kind == SymJ.ADD && return sum(_intterm, _terms(u); init = SymJ.ZERO)
+    issum(u) && return sum(_intterm, _terms(u); init = SymJ.ZERO)
     c = FUNCS["FreeFactors"](u, X)
     w = FUNCS["NonfreeFactors"](u, X)
-    v, m = w.kind == SymJ.POW ? (w.args[1], w.args[2]) : (w, SymJ.ONE)
+    v, m = base_exp(w)
     if _free(m, X) && FUNCS["LinearQ"](v, X)
         v = cancel(v)
         b = FUNCS["Coefficient"](v, X, Sym(1))
         _eq(m, -1) && return c * log(FUNCS["RemoveContent"](v, X)) / b
-        isone(m) && isone(c) && v.kind == SymJ.ADD && return _intsum(v)
+        isone(m) && isone(c) && issum(v) && return _intsum(v)
         return c * v^(m + 1) / (b * (m + 1))
     end
     c * _int(w, _state().depth + 1)

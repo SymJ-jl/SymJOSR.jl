@@ -12,41 +12,40 @@ _quadratic(u::Sym, x::Sym) = FUNCS["QuadraticQ"](u, x)
 
 # a x + b u^n (a, b free of x, n + 1/2 an integer, u quadratic): (u, n), or nothing
 function _ax_bun(s::Sym, x::Sym)
-    s.kind == SymJ.ADD || return nothing
+    issum(s) || return nothing
     ts = _terms(s)
     length(ts) == 2 || return nothing
     for (t1, t2) in ((ts[1], ts[2]), (ts[2], ts[1]))
         m = _monomial(t1, x)
         (m !== nothing && isone(m[2])) || continue
         w = FUNCS["NonfreeFactors"](t2, x)
-        w.kind == SymJ.POW && _half_integer(w.args[2]) && _quadratic(w.args[1], x) || continue
-        return (w.args[1], w.args[2])
+        ispow(w) && _half_integer(powexp(w)) && _quadratic(powbase(w), x) || continue
+        return base_exp(w)
     end
     nothing
 end
 # (a x + b u^n)^p's p allows the substitution: not rational, or a negative integer and u
 # not a binomial
 _euler_p(p::Sym, u::Sym, x::Sym) = !_isrational(p) || (_isinteger(p) && _rat(p) < 0 && !FUNCS["BinomialQ"](u, x))
-_base_exp(f::Sym) = f.kind == SymJ.POW ? (f.args[1], f.args[2]) : (f, SymJ.ONE)
 
 # EulerIntegrandQ[u, x]
 function _euler_integrand(u::Sym, x::Sym)
     # (a x + b u^n)^p
-    if u.kind == SymJ.POW
-        un = _ax_bun(u.args[1], x)
-        un !== nothing && return _euler_p(u.args[2], un[1], x)
+    if ispow(u)
+        un = _ax_bun(powbase(u), x)
+        un !== nothing && return _euler_p(powexp(u), un[1], x)
     end
-    u.kind == SymJ.MUL && isone(u.num) && length(u.args) == 2 || return false
+    isprod(u) && isone(coef(u)) && length(bases(u)) == 2 || return false
     fs = _factors(u)
     for (f, g) in ((fs[1], fs[2]), (fs[2], fs[1]))
         # v^m (a x + b u^n)^p, v = u, 2m an integer
-        v, m = _base_exp(f)
-        if g.kind == SymJ.POW && _isinteger(2m)
-            un = _ax_bun(g.args[1], x)
-            un !== nothing && isequal(un[1], v) && _euler_p(g.args[2], un[1], x) && return true
+        v, m = base_exp(f)
+        if ispow(g) && _isinteger(2m)
+            un = _ax_bun(powbase(g), x)
+            un !== nothing && isequal(un[1], v) && _euler_p(powexp(g), un[1], x) && return true
         end
         # u^n v^p, p a negative integer, n + 1/2 an integer, u and v quadratic, v not a binomial
-        (b1, n), (b2, p) = _base_exp(f), _base_exp(g)
+        (b1, n), (b2, p) = base_exp(f), base_exp(g)
         if _isinteger(p) && _rat(p) < 0 && _half_integer(n) && _quadratic(b1, x) && _quadratic(b2, x) &&
            !FUNCS["BinomialQ"](b2, x)
             return true
@@ -57,20 +56,20 @@ end
 FUNCS["EulerIntegrandQ"] = (u, x) -> _euler_integrand(_s(u), _s(x))
 
 # a power of a quadratic polynomial with a half-integer exponent
-_sqrt_quadratic_power(u::Sym, x::Sym) = u.kind == SymJ.POW && _half_integer(u.args[2]) &&
-    FUNCS["PolynomialQ"](u.args[1], x) && _eq(FUNCS["Expon"](u.args[1], x), 2)
+_sqrt_quadratic_power(u::Sym, x::Sym) = ispow(u) && _half_integer(powexp(u)) &&
+    FUNCS["PolynomialQ"](powbase(u), x) && _eq(FUNCS["Expon"](powbase(u), x), 2)
 
 # FunctionOfSquareRootOfQuadratic[u, v, x]: [q] when u is a rational function of x and
 # sqrt(q) (q quadratic, the same in each power, v if not false); false otherwise
 function _fsrq(u::Sym, v, x::Sym)
-    (_atomq(u) || !has(u, x)) && return Any[v]
-    if u.kind == SymJ.POW && !has(u.args[2], x)
+    (isatom(u) || !has(u, x)) && return Any[v]
+    if ispow(u) && !has(powexp(u), x)
         if _sqrt_quadratic_power(u, x)
-            return v === false || isequal(u.args[1], v) ? Any[u.args[1]] : false
+            return v === false || isequal(powbase(u), v) ? Any[powbase(u)] : false
         end
-        return _fsrq(u.args[1], v, x)
+        return _fsrq(powbase(u), v, x)
     end
-    u.kind in (SymJ.MUL, SymJ.ADD) || return false
+    (isprod(u) || issum(u)) || return false
     lst = Any[v]
     for p in _parts(u)
         lst = _fsrq(p, lst[1], x)
@@ -81,10 +80,10 @@ end
 
 # SquareRootOfQuadraticSubst[u, vv, xx, x]: the powers sqrt(q)^k as vv^k, x as xx
 function _srq_subst(u::Sym, vv::Sym, xx::Sym, x::Sym)
-    (_atomq(u) || !has(u, x)) && return isequal(u, x) ? xx : u
-    if u.kind == SymJ.POW && !has(u.args[2], x)
-        _sqrt_quadratic_power(u, x) && return vv^(2u.args[2])
-        return _srq_subst(u.args[1], vv, xx, x)^u.args[2]
+    (isatom(u) || !has(u, x)) && return isequal(u, x) ? xx : u
+    if ispow(u) && !has(powexp(u), x)
+        _sqrt_quadratic_power(u, x) && return vv^(2powexp(u))
+        return _srq_subst(powbase(u), vv, xx, x)^powexp(u)
     end
     _map_parts(p -> _srq_subst(p, vv, xx, x), u)
 end
@@ -128,8 +127,8 @@ function _binomial_power_form(u::Sym, x::Sym)
         m !== nothing && isone(m[1]) && continue          # x^m
         push!(ps, f)
     end
-    length(ps) == 1 && ps[1].kind == SymJ.POW && !has(ps[1].args[2], x) || return false
-    ms = _monomials(ps[1].args[1], x)
+    length(ps) == 1 && ispow(ps[1]) && !has(powexp(ps[1]), x) || return false
+    ms = _monomials(powbase(ps[1]), x)
     ms !== nothing && length(ms) == 2 && haskey(ms, SymJ.ZERO) && !_eq(ms[SymJ.ZERO], 0)
 end
 FUNCS["FunctionOfSquareRootOfQuadratic"] = (u, x) -> _function_of_sqrt_quadratic(_s(u), _s(x))
@@ -145,7 +144,7 @@ FUNCS["FunctionOfSquareRootOfQuadratic"] = (u, x) -> _function_of_sqrt_quadratic
 
 # (A, B, C, D, N, Q): u = (A + B sqrt(Q))/(C + D sqrt(Q)), N = C^2 - D^2 Q; or nothing
 function _mixed_root_parts(u::Sym)
-    (u.kind == SymJ.MUL || u.kind == SymJ.POW) && leafcount(u) <= 150 || return nothing
+    (isprod(u) || ispow(u)) && leafcount(u) <= 150 || return nothing
     qs = unique(_sqrt_radicands!(Sym[], u))
     length(qs) == 1 && _quadratic(qs[1], X) || return nothing
     Q, s = qs[1], Sym(:𝓈)
@@ -193,7 +192,7 @@ function _conjugate_is_regular(C::Sym, D::Sym, N::Sym, Q::Sym)
     val(p, z) = (v = _value_at(p, X, complex(z)); v === nothing ? NaN : real(v))
     for f in _factors(factor(N))
         has(f, X) || continue
-        cs = _coeffs(f.kind == SymJ.POW ? f.args[1] : f, X)
+        cs = _coeffs(ispow(f) ? powbase(f) : f, X)
         cs === nothing && return false
         fs = Float64[val(c, 0.0) for c in cs]
         all(isfinite, fs) || return false
@@ -215,8 +214,8 @@ function _euler_rational(u::Sym, Q::Sym)
     vv, xx, J, t, _ = _euler_substitution(Q, X)
     num, den = 2J, SymJ.ONE
     for f in _factors(u)
-        b, e = _base_exp(f)
-        if b.kind == SymJ.ADD && _isinteger(e) && _rat(e) < -1
+        b, e = base_exp(f)
+        if issum(b) && _isinteger(e) && _rat(e) < -1
             n, d = SymJ.numer_denom(cancel(_srq_subst(b, _s(vv), _s(xx), X)))
             num, den = num * d^(-e), den * n^(-e)
         else

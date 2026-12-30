@@ -200,11 +200,11 @@ end
 _isnonzero(v) = !(v isa Sym && iszero(v))
 
 _typepred(t) =t == "integer" ? _isexactint : t == "rational" ? _isexactrat :
-    t == "symbol" ? (v -> v isa Sym && v.kind == SymJ.SYMBOL) :
+    t == "symbol" ? (v -> v isa Sym && issym(v)) :
     throw(OSRError("pattern: unknown wildcard type $t"))
 
-_isexactint(v) = v isa Sym && v.kind == SymJ.NUMBER && SymJ.isexact(v.num) && isinteger(v)
-_isexactrat(v) = v isa Sym && v.kind == SymJ.NUMBER && SymJ.isexact(v.num) && isreal(v.num)
+_isexactint(v) = v isa Sym && isnum(v) && SymJ.isexact(numval(v)) && isinteger(v)
+_isexactrat(v) = v isa Sym && isnum(v) && SymJ.isexact(numval(v)) && isreal(numval(v))
 
 # ---- MatchQ[u, pattern] and MatchQ[u, Condition[pattern, test]] in constraints: the
 # pattern as a SymJ pattern (compiled once), matched against u; with a Condition, some
@@ -348,7 +348,7 @@ SPECIAL["Sum"] = function (as, c::Ctx)
     for k in Int(_rat(lo)):Int(_rat(hi))
         env[Symbol(it[2])] = Sym(k)
         v = _s(ev(as[1], Ctx(env, c.depth, c.free)))
-        old isa Sym && old.kind == SymJ.SYMBOL && (v = subs(v, old => Sym(k)))
+        old isa Sym && issym(old) && (v = subs(v, old => Sym(k)))
         t += v
     end
     t
