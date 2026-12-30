@@ -95,21 +95,26 @@ load_rules(K::Kernel, files::AbstractVector{<:AbstractString}; keep = (file, id)
 function load_rules(K::Kernel, rules)
     out, skipped = Rule[], Pair{String,String}[]
     for (file, r) in rules
-        p, gs, res = r["pattern"], r["constraints"], r["result"]
-        slots = slot_names!(Set{String}(), p)
-        unk = unknown!(unknown!(Set{String}(), K, gs, slots), K, res, slots)
-        why = isempty(unk) ? nothing : "unsupported: " * join(sort!(collect(unk)), ", ")
-        why === nothing && try
-            rule = Rule(file, r["id"], nothing, gs, res, p[2])
-            info = rule_info(K, rule)
-            push!(out, Rule(file, r["id"], compile_pattern(K, pattern_form(K, compiled_osr(K, info, p[2])), free_names(gs)), gs, res, p[2], info))
-        catch err
-            err isa OSRError || rethrow()
-            why = err.msg
-        end
-        why === nothing || push!(skipped, string(file, " #", r["id"]) => why)
+        x = load_rule(K, file, r)
+        x isa Rule ? push!(out, x) : push!(skipped, string(file, " #", r["id"]) => "unsupported: " * join(x, ", "))
     end
     RuleSet(K, out, skipped)
+end
+"a rule as read, for the kernel; or what in it has no meaning here, a vector of names"
+function load_rule(K::Kernel, file, r)
+    p, gs, res = r["pattern"], r["constraints"], r["result"]
+    isapp(p) && head(p) == "Int" && length(p) == 3 || return ["pattern is not Int[u, x]"]
+    slots = slot_names!(Set{String}(), p)
+    unk = unknown!(unknown!(Set{String}(), K, gs, slots), K, res, slots)
+    isempty(unk) || return sort!(collect(unk))
+    try
+        info = rule_info(K, Rule(file, r["id"], nothing, gs, res, p[2]))
+        P = compile_pattern(K, pattern_form(K, compiled_osr(K, info, p[2])), free_names(gs))
+        Rule(file, r["id"], P, gs, res, p[2], info)
+    catch err
+        err isa OSRError || rethrow()
+        [err.msg]
+    end
 end
 "the pattern to compile, when rule_info changes it"
 compiled_osr(::Kernel, info, p) = p
@@ -293,10 +298,12 @@ of it, the rules applied, in the order they were, and `status`: `:integrated`, `
 """
 function integrate(f, x, R::RuleSet; timeout::Real = Inf, trace::Bool = false)
     K = R.K
-    st = State(R, time() + timeout)
+    st = State(R, deadline(K, timeout))
     status = :integrated
     v = try
-        time_limited(() -> int(st, subst(K, expr(K, f), x, intvar(K)), 0), K, timeout)
+        with_state(K, st) do
+            time_limited(() -> int(st, subst(K, expr(K, f), x, intvar(K)), 0), K, max(0.0, st.deadline - time()))
+        end
     catch err
         timed_out(K, err) || rethrow()
         status = :timeout

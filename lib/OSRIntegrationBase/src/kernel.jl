@@ -65,6 +65,9 @@
 #     tidy(K, v)                    the answer, as it is shown
 #     time_limited(f, K, seconds), timed_out(K, err)
 #                                   the package's own computations under the time limit
+#     deadline(K, timeout)          time() at which an integration started now stops
+#     with_state(f, K, st)          f() with the integration's State where the package's own
+#                                   functions can find it
 #     surely_has(K, u, x)           functions2.jl
 # and heads of its own: head_function, special_head, atom, apply_head in osr.jl
 
@@ -89,6 +92,8 @@ after_rules(::Kernel, st, u, depth) = nothing
 tidy(::Kernel, v) = v
 keeps_partial(::Kernel) = false
 time_limited(f, ::Kernel, seconds) = f()
+deadline(::Kernel, timeout) = time() + timeout
+with_state(f, ::Kernel, st) = f()
 timed_out(::Kernel, err) = err isa TimedOut
 
 # ---- what follows from these

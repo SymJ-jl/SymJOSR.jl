@@ -21,28 +21,6 @@ _free(u, x) = !has(_s(u), _s(x))
 @osrfunc NonfreeFactors(u, x) = prod(f for f in _factors(_s(u)) if !_free(f, x); init = SymJ.ONE)
 FUNCS["Star"] = (u, v) -> _s(u) * _s(v)
 
-# IntSum[u, x]: the integral of a sum, term by term
-_intsum(u::Sym) = FUNCS["FreeTerms"](u, X) * X + _intterm(FUNCS["NonfreeTerms"](u, X))
-
-# IntTerm[u, x]: c*(a + b*x)^m in closed form, a sum term by term, else c*Int[v, x]
-function _intterm(u::Sym)
-    iszero(u) && return SymJ.ZERO
-    issum(u) && return sum(_intterm, _terms(u); init = SymJ.ZERO)
-    c = FUNCS["FreeFactors"](u, X)
-    w = FUNCS["NonfreeFactors"](u, X)
-    v, m = base_exp(w)
-    if _free(m, X) && FUNCS["LinearQ"](v, X)
-        v = cancel(v)
-        b = FUNCS["Coefficient"](v, X, Sym(1))
-        _eq(m, -1) && return c * log(FUNCS["RemoveContent"](v, X)) / b
-        isone(m) && isone(c) && issum(v) && return _intsum(v)
-        return c * v^(m + 1) / (b * (m + 1))
-    end
-    c * _int(w, _state().depth + 1)
-end
-FUNCS["IntSum"] = (u, x) -> _intsum(_s(u))
-FUNCS["IntTerm"] = (u, x) -> _intterm(_s(u))
-
 # ---- host rules: stopgaps for RUBI rules the OSR data does not have yet
 #
 # The rules are written in OSR's own JSON form, so they go through the same loader as

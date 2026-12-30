@@ -5,39 +5,6 @@
 
 using SymJ: expand, cancel, apart, subs
 
-# giving up: Unintegrable[u, x] and CannotIntegrate[u, x] stop the integration
-struct GiveUp <: Exception
-    integrand::Any
-    limit::Bool               # the depth limit, which stops the whole integration
-end
-GiveUp(u) = GiveUp(u, false)
-
-FUNCS["Unintegrable"] = (u, x) -> throw(GiveUp(u))
-FUNCS["CannotIntegrate"] = (u, x) -> throw(GiveUp(u))
-
-# Int[u, x]: integrate, recursively
-SPECIAL["Int"] = (as, c) -> begin
-    u = _s(ev(as[1], c))
-    v = ev(as[2], c)
-    v == X || throw(OSRError("Int in a variable other than x"))
-    _int(u, c.depth + 1)
-end
-# IntHide[u, x]: Int, with its steps hidden when RUBI shows steps
-SPECIAL["IntHide"] = SPECIAL["Int"]
-# IntegralFreeQ[u]: u has no integral left. Its argument is an IntHide in 3.3 #50 (the
-# integral tried first): an Unintegrable there makes it false, where in a guard it would
-# stop the whole integration (guards_hold rethrows GiveUp).
-SPECIAL["IntegralFreeQ"] = function (as, c::Ctx)
-    length(as) == 1 || throw(OSRError("IntegralFreeQ: arity"))
-    v = try
-        ev(as[1], c)
-    catch err
-        err isa GiveUp && !err.limit && return false
-        rethrow()
-    end
-    !(v isa Sym && _has_int(v))
-end
-
 # substitution: Subst[u, x, v] and Subst[u, x -> v]
 FUNCS["Rule"] = (a, b) -> (_s(a) => _s(b))
 FUNCS["Subst"] = function (u, a, b = nothing)
@@ -667,7 +634,7 @@ function _expand_exp_linear_powers(u::Sym)
         _rat(m) < 0 && (neg = true)
     end
     (neg && length(lin) <= 2) || return nothing
-    T = _fresh(1)
+    T = OSR.fresh(KERNEL, 1)
     w = prod(subs(f, K => T)^m for (f, m) in lin)
     v = try apart(w, T) catch; return nothing end
     issum(v) || return nothing

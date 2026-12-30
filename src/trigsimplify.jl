@@ -154,31 +154,3 @@ const HOST_GUARDS = Dict{Tuple{String,Int},Vector{Any}}(
     # integrand that comes to it, and its FunctionOfLog[Cancel[x u], x] cancels first
     ("3-logarithms/3.5-Miscellaneous-logarithms.json", 44) => Any[Any["HasLogQ", "u", "x"]],
 )
-
-# Block[{$ShowSteps = False, …}, body]: the body (its bindings only turn off step display).
-# RUBI uses it in 4.7.5 #72 alone, to try the integral the substitution gives. Here the
-# trials of one integration have BLOCK_TIME seconds between them, and a trial that runs
-# past what is left fails (the rules after #72 are tried), as do the trials after it.
-# 1/(i tan(x)^3 + 1), from 1/(coth(x)^3 + 1) (6.4.7 #50), gives a rational function with
-# complex coefficients that took the whole time limit; the hyperbolic rules after #72
-# take 0.3 s. (A limit for each trial was not enough: 6.3.1 #44 tried #72 for 21 of its
-# sub-integrals, 21 s.) Integrands that were cut off are not remembered as failures.
-const BLOCK_TIME = Ref(5.0)
-SPECIAL["Block"] = function (as, c::Ctx)
-    length(as) == 2 || throw(OSRError("Block: arity"))
-    st = _state()
-    st.rules === nothing && return ev(as[2], c)
-    st.block_left > 0 || throw(GiveUp(nothing))
-    old, failed, t0 = st.deadline, copy(st.failed), time()
-    st.deadline = min(old, t0 + st.block_left)
-    try
-        SymJ.with_time_limit(() -> ev(as[2], c), st.block_left)
-    catch err
-        (_timedout(err) && time() < old) || rethrow()
-        st.failed = failed
-        throw(GiveUp(nothing))
-    finally
-        st.deadline = old
-        st.block_left -= time() - t0
-    end
-end

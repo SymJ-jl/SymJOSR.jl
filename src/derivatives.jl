@@ -57,10 +57,6 @@ _order_parts(u::Sym) = (isfn(u, _ORDER_FNS) && length(fnargs(u)) == 2) ?
     (fnargs(u)[1], SymFunction(_ORDER_FNS[fnname(u)])) : nothing
 
 # Apply[h, {args…}], h[args…] with h a value: a bound head, Derivative[n], Derivative[n][f]
-SPECIAL["Apply"] = function (as, c::Ctx)
-    length(as) == 2 || throw(OSRError("Apply: arity"))
-    _apply_value(ev(as[1], c), ev(as[2], c))
-end
 function _apply_value(h, vs)
     vs isa AbstractVector || throw(OSRError("Apply: arguments are not a list"))
     if h isa DerivOp

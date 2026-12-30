@@ -6,7 +6,7 @@
 The SymJ value of an OSR expression, as found in a test problem: names not bound are
 symbols, and `x` is the integration variable.
 """
-read_osr(n; free::Bool = true) = _s(ev(n, Ctx(Dict{Symbol,Any}(), 0, free)))
+read_osr(n; free::Bool = true) = _s(OSR.ev(n, OSR.Ctx(KERNEL, Dict{Symbol,Any}(), nothing, 0, free)))
 
 # d/dx r == f, numerically at a few points: parameters and x distinct rationals ±n/997
 # with n/997 in (0.3, 1.7), so not 1 or each other, where integrands are often singular.
@@ -151,7 +151,7 @@ function _on_cut(z::Sym, ps, floats = false)
 end
 
 """
-    test_problems(; files, rules = load_rules(), timeout = 5.0, verbose = false, engine = :symjosr)
+    test_problems(; files, rules = load_rules(), timeout = 5.0, verbose = false)
 
 Integrate the OSR test problems of the test files whose path contains one of `files`,
 and sort them into `:verified` (an antiderivative, checked by differentiating it
@@ -160,7 +160,7 @@ numerically), `:wrong` (an answer whose derivative is not the integrand),
 expected result is `Unintegrable[...]` or `CannotIntegrate[...]`), `:timeout` and `:error`.
 Gives the counts and, per problem, `(file, id, status, integrand, result)`.
 """
-function test_problems(; files, rules::RuleSet = load_rules(), timeout::Real = 5.0, verbose::Bool = false, engine::Symbol = :symjosr)
+function test_problems(; files, rules::RuleSet = load_rules(), timeout::Real = 5.0, verbose::Bool = false)
     root = joinpath(rules_dir(), "tests")
     out = NamedTuple[]
     counts = Dict(s => 0 for s in (:verified, :wrong, :unevaluated, :unintegrable, :timeout, :error, :skipped))
@@ -171,7 +171,7 @@ function test_problems(; files, rules::RuleSet = load_rules(), timeout::Real = 5
         for t in JSON.parsefile(joinpath(d, f))["tests"]
             status, u, r = :skipped, nothing, nothing
             if t["variable"] == "x"
-                status, u, r = _run_problem(t["expression"], rules, timeout; expected = get(t, "expected_result", nothing), engine)
+                status, u, r = _run_problem(t["expression"], rules, timeout; expected = get(t, "expected_result", nothing))
             end
             counts[status] += 1
             push!(out, (file = rel, id = t["id"], status = status, integrand = u, result = r))
@@ -181,14 +181,14 @@ function test_problems(; files, rules::RuleSet = load_rules(), timeout::Real = 5
     (counts = counts, problems = out)
 end
 
-function _run_problem(expr, rules, timeout; expected = nothing, engine::Symbol = :symjosr)
+function _run_problem(expr, rules, timeout; expected = nothing)
     u = try
         read_osr(expr)
     catch
         return (:error, nothing, nothing)
     end
     e = expected === nothing ? nothing : (try read_osr(expected) catch; nothing end)
-    res = _check(u, rules, timeout; expected = e isa Sym ? e : nothing, engine)
+    res = _check(u, rules, timeout; expected = e isa Sym ? e : nothing)
     first(res) === :unevaluated && _rubi_unintegrable(expected) && return (:unintegrable, res[2], res[3])
     res
 end
@@ -204,25 +204,15 @@ _rubi_unintegrable(e) = e isa AbstractVector && !isempty(e) &&
 # :timeout, :error. With an expected antiderivative (the test problem's), an answer that
 # differs from it by a constant is verified (_formal_match); otherwise, or when that is
 # not shown, the answer's derivative is compared with u numerically (_verify).
-function _check(u::Sym, rules, timeout; expected::Union{Sym,Nothing} = nothing, engine::Symbol = :symjosr)
+function _check(u::Sym, rules, timeout; expected::Union{Sym,Nothing} = nothing)
     r = try
-        if engine === :base
-            v = integrate(u, X; rules, timeout, engine, trace = true)
-            v.status === :timeout && return (:timeout, u, nothing)
-            v.result
-        else
-            Base.ScopedValues.with(() -> _limited(() -> _int(u, 0), timeout), _CALL => _new_call(rules, nothing, timeout))
-        end
+        integrate(u, X; rules, timeout, trace = true)
     catch err
         err isa InterruptException && rethrow()
-        _timedout(err) && return (:timeout, u, nothing)
-        err isa GiveUp || err isa Cycle ? nothing : return (:error, u, sprint(showerror, err)[1:min(end, 200)])
+        return (:error, u, sprint(showerror, err)[1:min(end, 200)])
     end
-    (r === nothing || _has_int(r)) && return (:unevaluated, u, r)
-    # the answer integrate gives, hyperbolic functions back from trig ones of i w: float
-    # noise in csc(i w + π/2) (0.797 - 3e-17 i) put the base of a sqrt below the cut and
-    # flipped its sign (6.5.3 #131)
-    engine === :base || (r = _tidy_result(r))
+    r.status === :integrated || return (r.status, u, nothing)
+    r = r.result
     ok = expected !== nothing && (try _formal_match(r, expected) catch; false end)
     ok || (ok = try
         _verify(r, u)

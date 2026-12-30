@@ -169,12 +169,6 @@ FUNCS["LessEqual"] = FUNCS["LeQ"]
 @osrfunc TrueQ(u) = u === true
 @osrfunc FalseQ(u) = u === false
 
-# And, Or, If: arguments evaluated as needed
-SPECIAL["And"] = (as, c) -> all(a -> truthy(ev(a, c)), as)
-SPECIAL["Or"] = (as, c) -> any(a -> truthy(ev(a, c)), as)
-SPECIAL["If"] = (as, c) -> truthy(ev(as[1], c)) ? ev(as[2], c) :
-    length(as) >= 3 ? ev(as[3], c) : throw(OSRError("If without else"))
-
 # PosQ: u "looks positive". RUBI's PosAux: a number by its real part (or imaginary part
 # when that is 0); an odd power by its base; a product by its first factor and the rest;
 # a sum by its first term; anything else true. Mathematica orders a sum with its number
@@ -298,7 +292,7 @@ _negative_coefficient(t::Sym) = _isrational(t) ? _rat(t) < 0 : isprod(t) && real
 function _coeffs(u, x)
     u, x = _s(u), _s(x)
     st = _state()
-    st === _NO_CALL && return _coeffs_uncached(u, x)
+    st === nothing && return _coeffs_uncached(u, x)
     get!(() -> _coeffs_uncached(u, x), st.coeffs, (u, x))
 end
 function _coeffs_uncached(u, x)

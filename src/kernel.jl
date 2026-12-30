@@ -1,17 +1,9 @@
-# SymJOSR on OSRIntegrationBase: SymJ as a kernel of the shared code. The driver, the reading
-# of rules and the evaluation of their guards and results are the base's; the matcher,
-# RUBI's predicates and utilities (FUNCS), and the steps that are not rules are SymJOSR's.
-# `integrate(f, x; engine = :base)` uses it. The rules themselves are loaded and corrected
-# (errata, host rules, rewritten rules) by the same code for both engines.
-
-"""
-    SymJOSR.OnBase
-
-SymJ as a kernel of `OSRIntegrationBase`. `OnBase.SymJKernel(own)`: with `own` (the
-default), a head's meaning is SymJOSR's, and the base's when SymJOSR has none; without it,
-the other way around.
-"""
-module OnBase
+# SymJ as a kernel of OSRIntegrationBase: its expressions, its matcher, SymJOSR's meaning of
+# the heads (FUNCS), which rules can match (ruleindex.jl), and the steps that are not rules.
+# The driver, the reading of rules and the evaluation of their guards and results are the
+# base's. A module of its own because the accessors have the names of access.jl's, which
+# give SymJ's numbers where these give Julia's.
+module Kernel
 
 using SymJ
 using SymJ: Sym
@@ -21,10 +13,7 @@ import OSRIntegrationBase: number, intvar, symbol, constant, add, mul, pow, fnca
     isnum, issym, issum, isprod, ispow, isfn, numval, terms, coef, factorpairs, base_exp,
     fnname, fnargs, symname, has, compile_pattern, prepare, foreachmatch
 
-struct SymJKernel <: OSR.Kernel
-    own::Bool
-end
-SymJKernel() = SymJKernel(true)
+struct SymJKernel <: OSR.Kernel end
 
 # ---- building and looking
 
@@ -69,27 +58,18 @@ OSR.surely_has(::SymJKernel, u, x) = u isa Sym && J._numerically_nonfree(u, x)
 
 # ---- the meaning of heads and names
 
-# integrals and local values: the base's, which know its driver
-const _BASE_ONLY = ("IntSum", "IntTerm", "Unintegrable", "CannotIntegrate")
-const _WRAPPED = Dict{String,Function}()       # filled below: f(K, args...) for each J.FUNCS[h]
-function OSR.head_function(K::SymJKernel, h)
-    f = get(OSR.FUNCS, h, nothing)
-    f !== nothing && (!K.own || h in _BASE_ONLY) && return f
-    get(_WRAPPED, h, f)
+# a head of FUNCS, for the base: without the kernel as first argument
+struct Own
+    f::Function
 end
+(o::Own)(_, as...) = o.f(as...)
+OSR.head_function(::SymJKernel, h) = (f = get(J.FUNCS, h, nothing); f === nothing ? get(OSR.FUNCS, h, nothing) : Own(f))
 OSR.special_head(::SymJKernel, h) = h == "Apply" ? _apply : get(OSR.SPECIAL, h, nothing)
 _apply(as, c) = J._apply_value(OSR.ev(as[1], c), OSR.ev(as[2], c))
 OSR.atom(::SymJKernel, n) = get(J.ATOMS, n, nothing)
 OSR.apply_head(::SymJKernel, f, vs) = J._s(f(vs...))
-OSR.apply_head(K::SymJKernel, f::J.FuncName, vs) = OSR.head_function(K, f.name)(K, vs...)
 OSR.apply_head(K::SymJKernel, f::OSR.FuncName, vs) = OSR.head_function(K, f.name)(K, vs...)
 OSR.apply_head(K::SymJKernel, f::Symbol, vs) = fncall(K, f, vs)
-
-# SymJOSR's utilities know a function's name as a J.FuncName, its own type
-_value(v) = v isa OSR.FuncName ? J.FuncName(v.name) : v isa AbstractVector ? Any[_value(a) for a in v] : v
-for (h, f) in J.FUNCS
-    _WRAPPED[h] = (_, as...) -> f(map(_value, as)...)
-end
 
 # ---- patterns and matching
 
@@ -145,8 +125,7 @@ end
 
 # ---- which rules can match: ruleindex.jl
 
-OSR.rule_index(::SymJKernel, rules) =
-    J.RuleIndex([(rule = (lhs = r.pattern,), pattern = Any["Int", r.osr, "x_symbol"], constraints = r.guards) for r in rules])
+OSR.rule_index(::SymJKernel, rules) = J.RuleIndex(rules)
 mutable struct Subject
     u::Sym
     heads::UInt128
@@ -171,9 +150,13 @@ end
 # ---- steps that are not rules
 
 OSR.normal_integrand(::SymJKernel, u) = J._s(u)
+# Mathematica's automatic forms of products of trig functions (1/csc(x) is sin(x),
+# csc(x) sin(x)^2 is sin(x), cos(x) tan(x) is sin(x)), which RUBI's rules expect, are
+# tried only when the rules give up on u itself (9.3 #1, Unintegrable[u, x]): SymJ's
+# sin/cos forms are what many rules match (1/sin(x) as csc(x) everywhere lost 66 problems).
+# Left with an integral, u's own partial result is kept rather than that form's (6.6.1 #13).
 function OSR.after_rules(K::SymJKernel, st, u, depth)
     v = J._trig_canonical(u)
-    J._state().int = (w, d) -> OSR.int(st, w, d)      # (integrates the parts below)
     if !isequal(v, u)
         w = OSR.int(st, v, depth + 1)
         w === nothing && haskey(st.partial, v) && get!(st.partial, u, st.partial[v])
@@ -187,21 +170,8 @@ end
 OSR.keeps_partial(::SymJKernel) = true
 OSR.tidy(::SymJKernel, v) = J._tidy_result(v)
 OSR.time_limited(f, ::SymJKernel, seconds) = J._limited(f, seconds)
-OSR.timed_out(::SymJKernel, err) = err isa OSR.TimedOut || J._timedout(err)
-
-# ---- rules and integration
-
-const _RULESETS = IdDict{Any,OSR.RuleSet}()
-const _LOCK = ReentrantLock()
-"the rules of `R`, a `SymJOSR.RuleSet`, for the base's driver (made once)"
-rules(R::J.RuleSet, K = SymJKernel()) = @lock _LOCK get!(_RULESETS, (R, K)) do
-    OSR.load_rules(K, ((r.file, Dict("id" => r.id, "pattern" => r.pattern, "constraints" => r.constraints, "result" => r.result)) for r in R.rules))
-end
-function integrate(f, x::Sym, R::OSR.RuleSet; timeout::Real = Inf, trace::Bool = false)
-    st = J._new_call(nothing, nothing, timeout)
-    Base.ScopedValues.with(J._CALL => st) do
-        OSR.integrate(J._s(f), x, R; timeout = max(0.0, min(st.deadline, J._DEADLINE[]) - time()), trace)
-    end
-end
+OSR.timed_out(::SymJKernel, err) = J._timedout(err)
+OSR.deadline(::SymJKernel, timeout) = J._deadline(timeout)
+OSR.with_state(f, ::SymJKernel, st) = Base.ScopedValues.with(f, J._CALL => J.CallState(st))
 
 end
