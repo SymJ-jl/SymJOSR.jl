@@ -41,7 +41,7 @@ Not registered yet: `SymJ` is taken from GitHub through `[sources]` (Julia 1.12+
 
 ## The shared code
 
-`lib/OSRIntegrationBase` has what does not depend on SymJ: reading OSR's rules, evaluating
+[OSRIntegrationBase](https://github.com/SymJ-jl/OSRIntegrationBase.jl) has what does not depend on SymJ: reading OSR's rules, evaluating
 their guards and results, and the driver (the search over the rules, cycles, integrals that
 cancel, the time limit). A symbolic package supplies a `Kernel`: its expressions, its
 matcher, its algebra. `src/kernel.jl` is SymJ's; SymbolicUtilsOSR has one for
