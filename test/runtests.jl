@@ -816,6 +816,12 @@ end
     @test OSR._alike(fp((2e^2 * X^n + 2d * e)^2 / D), fp((e * X^n + d)^2 / D))
     @test OSR._alike(fp((8d * e^3 * X^n + 4e^4 * X^(2n) + 4d^2 * e^2) / D), fp((2d * e * X^n + e^2 * X^(2n) + d^2) / D))
     @test !OSR._alike(fp((X + 1)^2), fp((X + 2)^2)) && !OSR._alike(fp((X + 2)^2), fp((X + 1)^2))
+    # ... and has the same key, which the driver compares too (cycle_key): 6.3.1 #62's
+    # 1/(c + d x)^2 -> 1/(2 d^2 x + 2 c d)^2 -> 1/(8 d^4 x + 8 c d^3)^2 -> ... is cut at once
+    @test isequal(S._cycle_key((2e^2 * X^n + 2d * e)^2 / D), S._cycle_key((e * X^n + d)^2 / D))
+    @test isequal(S._cycle_key((8d * e^3 * X^n + 4e^4 * X^(2n) + 4d^2 * e^2) / D), S._cycle_key((2d * e * X^n + e^2 * X^(2n) + d^2) / D))
+    @test !isequal(S._cycle_key((X + 1)^2), S._cycle_key((X + 2)^2))
+    @test isequal(OSR.cycle_key(S.KERNEL, S._s(tanh(e + n * X) / (2d^2 * X + 2c * d)^2)), OSR.cycle_key(S.KERNEL, S._s(tanh(e + n * X) / (d * X + c)^2)))
     # taking a constant out of a sum is progress, not a cycle (4.2.2.3 #1)
     @syms y
     @test S.integrate(1 / (c * sin(y) - c), y) !== nothing
@@ -898,6 +904,10 @@ end
     # not polynomials in x^2: an odd power, or x in a function
     @test S._coeffs(X^3 + X^2, X^2) === nothing
     @test S._coeffs(sin(X) * X^2 + 1, X^2) === nothing
+    # gcd is skipped for coefficients it can't take; the sum is kept
+    @test S._gcd_ok(2a * b^2 + 3) && !S._gcd_ok(sqrt(a)) && !S._gcd_ok(sin(a)) && !S._gcd_ok(1 / a)
+    @test isequal(S._primitive_sum(sqrt(a) * X + sqrt(a)), sqrt(a) * X + sqrt(a))
+    @test isequal(S._primitive_sum(2a * X + 2a), X + 1)
 end
 
 @testset "guards: coefficients remembered; PseudoBinomialPairQ stops early" begin
@@ -1730,6 +1740,8 @@ end
     w7 = S._s(7 * (B * a * b - C * a^2) / a + 7 * C * b * X)
     fp(u) = OSR.fingerprint(S.KERNEL, S._s(u), X)
     @test OSR._alike(fp((a + b * X)^2 * w7), fp((a + b * X)^2 * w))
+    @test isequal(S._cycle_key(S._s((a + b * X)^2 * w7)), S._cycle_key(S._s((a + b * X)^2 * w)))
+    @test S._eq(S._primitive_sum(w7), w)
     F = "1-algebraic/1.1-binomial/1.1.1-linear/1.1.1.7-P(x)-(a+b-x)^m-(c+d-x)^n-(e+f-x)^p-(g+h-x)^q.json"
     for id in (16, 21)
         t = only(filter(t -> t["id"] == id, S.JSON.parsefile(joinpath(S.rules_dir(), "tests", F))["tests"]))

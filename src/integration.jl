@@ -221,6 +221,71 @@ _check_deadline() = (st = _state(); st === nothing || OSR._check_deadline(st.sta
 _limited(f, timeout::Real) = isfinite(timeout) ? SymJ.with_time_limit(f, timeout) : f()
 _timedout(err) = err isa TimedOut || err isa SymJ.TimeLimitExceeded
 
+# ---- the cycle key (Kernel's cycle_key)
+
+# The driver's cycle test also compares integrands up to constant factors, by a key: the integrand
+# without its factors free of x, and with each sum (also under an integer power) divided
+# by the content of its terms. An integrand whose key is on the stack is a cycle unless it
+# is its own key: taking a constant out of a sum, 1/(c sin(x) - c) -> 1/(sin(x) - 1)/c,
+# is progress (4.2.2.3 #1). 1.2.3.3 #54 went (e x^n + d)^2/D -> (expansion, 9.3 #59; the perfect square,
+# 9.3 #44) -> (2 e^2 x^n + 2 d e)^2/D -> ..., each round 4 e^2 times the last and the
+# coefficients squared, until e^2048 had SymJ factoring 600-digit integers.
+function _cycle_key(u::Sym)
+    if isprod(u)
+        return prod((_cycle_key_factor(a, e) for (a, e) in factorpairs(u) if has(a, X) || has(e, X)); init = SymJ.ONE)
+    end
+    ispow(u) && return _cycle_key_factor(powbase(u), powexp(u))
+    issum(u) ? _primitive_sum(u) : u
+end
+_cycle_key_factor(a::Sym, e) = (issum(a) && _isinteger(e)) ? _primitive_sum(a)^e : a^e
+# a sum divided by the gcd of its terms' factors free of x (or itself, when that gcd
+# can't be taken)
+# c can be an argument of gcd: built from symbols and rational numbers by sums, products
+# and nonnegative integer powers. gcd throws for others ("gcd requires polynomials with
+# numeric coefficients": 680 times in 200 s of searching, ~2 ms each at the search's
+# stack depth); they are skipped first.
+function _gcd_ok(c::Sym)
+    issym(c) && return true
+    isnum(c) && return _isrational(c)
+    ispow(c) && return _isinteger(powexp(c)) && _rat(powexp(c)) >= 0 && _gcd_ok(powbase(c))
+    if isprod(c)
+        all(e -> _isinteger(e) && _rat(e) >= 0, exps(c)) || return false
+        return all(_gcd_ok, bases(c)) && _isrational(Sym(coef(c)))
+    end
+    issum(c) && return all(_gcd_ok, subexprs(c)) && all(x -> _isrational(Sym(x)), termcoefs(c)) && _isrational(Sym(constterm(c)))
+    false
+end
+# A coefficient that is not a polynomial, (a b B - a^2 C)/a, is cancelled first: 1.1.1.7
+# #16 went (a + b x) Q -> (a + b x)^2 (b B - a C + b C x) (1.4.1 #2) -> (a + b x) 7 d f h Q
+# (1.1.1.7 #11) -> ..., the content d f h growing each round, and with the /a no key
+# took it out.
+function _primitive_sum(u::Sym)
+    ts = _terms(u)
+    cs = Sym[FUNCS["FreeFactors"](t, X) for t in ts]
+    changed = false
+    for (i, c) in enumerate(cs)
+        _gcd_ok(c) && continue
+        c = try
+            cancel(c)
+        catch err
+            err isa InterruptException && rethrow()
+            return u
+        end
+        _gcd_ok(c) || return u
+        cs[i] = c
+        changed = true
+    end
+    g = try
+        reduce(gcd, cs)
+    catch err
+        err isa InterruptException && rethrow()
+        return u
+    end
+    (iszero(g) || has(g, X)) && return u
+    isone(g) && !changed && return u
+    sum((FUNCS["NonfreeFactors"](t, X) * cancel(c / g) for (t, c) in zip(ts, cs)); init = SymJ.ZERO)
+end
+
 # ---- steps that are not rules, taken when no rule integrates u (Kernel's after_rules)
 
 # an antiderivative of v by the driver at work, or nothing

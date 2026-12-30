@@ -150,6 +150,7 @@ end
 # ---- steps that are not rules
 
 OSR.normal_integrand(::SymJKernel, u) = J._s(u)
+OSR.cycle_key(::SymJKernel, u) = J._cycle_key(u)
 # Mathematica's automatic forms of products of trig functions (1/csc(x) is sin(x),
 # csc(x) sin(x)^2 is sin(x), cos(x) tan(x) is sin(x)), which RUBI's rules expect, are
 # tried only when the rules give up on u itself (9.3 #1, Unintegrable[u, x]): SymJ's
