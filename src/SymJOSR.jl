@@ -44,6 +44,7 @@ include("trigreduce.jl")
 include("specialfunctions.jl")
 include("ruleindex.jl")
 include("integration.jl")
+include("onbase.jl")
 include("testsuite.jl")
 include("precompile.jl")
 

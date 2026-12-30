@@ -39,6 +39,16 @@ Not registered yet: `SymJ` is taken from GitHub through `[sources]` (Julia 1.12+
 * **RUBI's load order.** Rules are tried in the order RUBI 4.16.1's `Rubi.m` loads
   them (`src/rubi_load_order.txt`), not in section order: priority depends on it.
 
+## The shared code
+
+`lib/OSRIntegrationBase` has the parts of a rule integrator that do not depend on SymJ:
+reading OSR's rules, evaluating their guards and results, the search over the rules, and a
+first set of RUBI's utilities. A symbolic package supplies a `Kernel` (its expressions, its
+matcher, its algebra); `src/onbase.jl` is SymJ's, and SymbolicUtilsOSR has one for
+SymbolicUtils. `integrate(f, x; engine = :base)` and `test_problems(…; engine = :base)`
+use it, on the same rules. The default is still SymJOSR's own driver
+(`src/integration.jl`), which it is to replace.
+
 ## Measuring
 
 ```julia

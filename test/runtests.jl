@@ -1994,3 +1994,31 @@ end
         @test w === nothing || S._verify(w, S._s(u))
     end
 end
+
+@testset "OSRIntegrationBase's driver: the same rules, the same answers" begin
+    B = S.OnBase.OSR
+    R = S.load_rules()
+    RB = S.OnBase.rules(R)
+    @test length(RB.rules) == length(R.rules) && isempty(RB.skipped)
+    @test S.OnBase.rules(R) === RB
+    for u in ((a + b*x)^3, x * exp(-x), log(x)^2, 1 / (x^3 + 1), sin(x)^2, tan(x)^3, 1 / (a + b*sin(x)), exp(x) * sin(x),
+              x^2 * asin(x), x * cosh(x), sqrt(x^2 + 1), x^m * (a + b*x), (1 + x) / sqrt(a + b*x),
+              (d*x)^(5//2) * asinh(c*x),                      # a power SymJ splits: _frac_power_int
+              1 / (1 + sqrt(1 - x^2)),                        # _root_denominator_int
+              x * sqrt(cos(x)) + x / cos(x)^(3//2),           # integrals that cancel: partial.jl
+              sqrt(1 - c*x) / (x * sqrt(c*x - 1)))            # proportional factors
+        F = S.integrate(u, x; timeout = 120)
+        G = S.integrate(u, x; timeout = 120, engine = :base)
+        @test isantiderivative(G, u)
+        @test F !== nothing && isequal(F, G) || isantiderivative(F, u)
+    end
+    r = S.integrate((a + b*x)^3, x; engine = :base, trace = true)
+    @test r.status === :integrated && [s.id for s in r.steps] == [s.id for s in S.integrate((a + b*x)^3, x; trace = true).steps]
+    @test S.integrate(exp(x) / log(x + sin(x)), x; engine = :base, timeout = 60) === nothing
+    @test S.integrate(sin(x)^20 * exp(x)^3 * log(x + a), x; engine = :base, timeout = 0.0, trace = true).status === :timeout
+    @test_throws ArgumentError S.integrate(x, x; engine = :other)
+    # inside an integration by either, SymJOSR's steps that integrate a part use the same driver
+    @test S._state().int === nothing
+    p = S.test_problems(files = ["1.1.1.5-"], rules = R, timeout = 30, engine = :base).counts
+    @test p[:wrong] == p[:error] == p[:timeout] == 0 && p[:verified] == 34
+end

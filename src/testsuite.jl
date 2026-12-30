@@ -151,7 +151,7 @@ function _on_cut(z::Sym, ps, floats = false)
 end
 
 """
-    test_problems(; files, rules = load_rules(), timeout = 5.0, verbose = false)
+    test_problems(; files, rules = load_rules(), timeout = 5.0, verbose = false, engine = :symjosr)
 
 Integrate the OSR test problems of the test files whose path contains one of `files`,
 and sort them into `:verified` (an antiderivative, checked by differentiating it
@@ -160,7 +160,7 @@ numerically), `:wrong` (an answer whose derivative is not the integrand),
 expected result is `Unintegrable[...]` or `CannotIntegrate[...]`), `:timeout` and `:error`.
 Gives the counts and, per problem, `(file, id, status, integrand, result)`.
 """
-function test_problems(; files, rules::RuleSet = load_rules(), timeout::Real = 5.0, verbose::Bool = false)
+function test_problems(; files, rules::RuleSet = load_rules(), timeout::Real = 5.0, verbose::Bool = false, engine::Symbol = :symjosr)
     root = joinpath(rules_dir(), "tests")
     out = NamedTuple[]
     counts = Dict(s => 0 for s in (:verified, :wrong, :unevaluated, :unintegrable, :timeout, :error, :skipped))
@@ -171,7 +171,7 @@ function test_problems(; files, rules::RuleSet = load_rules(), timeout::Real = 5
         for t in JSON.parsefile(joinpath(d, f))["tests"]
             status, u, r = :skipped, nothing, nothing
             if t["variable"] == "x"
-                status, u, r = _run_problem(t["expression"], rules, timeout; expected = get(t, "expected_result", nothing))
+                status, u, r = _run_problem(t["expression"], rules, timeout; expected = get(t, "expected_result", nothing), engine)
             end
             counts[status] += 1
             push!(out, (file = rel, id = t["id"], status = status, integrand = u, result = r))
@@ -181,14 +181,14 @@ function test_problems(; files, rules::RuleSet = load_rules(), timeout::Real = 5
     (counts = counts, problems = out)
 end
 
-function _run_problem(expr, rules, timeout; expected = nothing)
+function _run_problem(expr, rules, timeout; expected = nothing, engine::Symbol = :symjosr)
     u = try
         read_osr(expr)
     catch
         return (:error, nothing, nothing)
     end
     e = expected === nothing ? nothing : (try read_osr(expected) catch; nothing end)
-    res = _check(u, rules, timeout; expected = e isa Sym ? e : nothing)
+    res = _check(u, rules, timeout; expected = e isa Sym ? e : nothing, engine)
     first(res) === :unevaluated && _rubi_unintegrable(expected) && return (:unintegrable, res[2], res[3])
     res
 end
@@ -204,9 +204,15 @@ _rubi_unintegrable(e) = e isa AbstractVector && !isempty(e) &&
 # :timeout, :error. With an expected antiderivative (the test problem's), an answer that
 # differs from it by a constant is verified (_formal_match); otherwise, or when that is
 # not shown, the answer's derivative is compared with u numerically (_verify).
-function _check(u::Sym, rules, timeout; expected::Union{Sym,Nothing} = nothing)
+function _check(u::Sym, rules, timeout; expected::Union{Sym,Nothing} = nothing, engine::Symbol = :symjosr)
     r = try
-        Base.ScopedValues.with(() -> _limited(() -> _int(u, 0), timeout), _CALL => _new_call(rules, nothing, timeout))
+        if engine === :base
+            v = integrate(u, X; rules, timeout, engine, trace = true)
+            v.status === :timeout && return (:timeout, u, nothing)
+            v.result
+        else
+            Base.ScopedValues.with(() -> _limited(() -> _int(u, 0), timeout), _CALL => _new_call(rules, nothing, timeout))
+        end
     catch err
         err isa InterruptException && rethrow()
         _timedout(err) && return (:timeout, u, nothing)
@@ -216,7 +222,7 @@ function _check(u::Sym, rules, timeout; expected::Union{Sym,Nothing} = nothing)
     # the answer integrate gives, hyperbolic functions back from trig ones of i w: float
     # noise in csc(i w + π/2) (0.797 - 3e-17 i) put the base of a sqrt below the cut and
     # flipped its sign (6.5.3 #131)
-    r = _tidy_result(r)
+    engine === :base || (r = _tidy_result(r))
     ok = expected !== nothing && (try _formal_match(r, expected) catch; false end)
     ok || (ok = try
         _verify(r, u)

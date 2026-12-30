@@ -337,9 +337,11 @@ mutable struct CallState
     block_left::Float64             # seconds left for trial integrals (Block, 4.7.5 #72)
     partial::Dict{Sym,Sym}          # failed integrands' partial results (see _fill_partials)
     cand::Union{Nothing,Sym}        # the current _int's first partial result
+    int::Any                        # integrates (v, depth) for _int_or_nothing when another
+                                    # driver than _int is at work (onbase.jl), or nothing
 end
 CallState(rules, trace, deadline) = CallState(rules, trace, deadline, 0, Sym[], Sym[], Set{Sym}(), Dict{Sym,Sym}(), typemax(Int),
-    Dict{Tuple{Sym,Sym},Union{Nothing,Vector{Sym}}}(), BLOCK_TIME[], Dict{Sym,Sym}(), nothing)
+    Dict{Tuple{Sym,Sym},Union{Nothing,Vector{Sym}}}(), BLOCK_TIME[], Dict{Sym,Sym}(), nothing, nothing)
 const _NO_CALL = CallState(nothing, nothing, Inf)
 const _CALL = Base.ScopedValues.ScopedValue{CallState}(_NO_CALL)
 _state() = _CALL[]
@@ -400,6 +402,8 @@ function _root_denominator_int(u::Sym, depth::Int)
     z === nothing ? nothing : _s(expand(f * w) - z)
 end
 function _int_or_nothing(v::Sym, depth::Int)
+    other = _state().int
+    other === nothing || return other(v, depth + 1)
     w = try
         _int(v, depth + 1)
     catch err
@@ -753,7 +757,7 @@ function _int(u::Sym, depth::Int)
 end
 
 """
-    integrate(f, x; rules = load_rules(), trace = false, timeout = Inf)
+    integrate(f, x; rules = load_rules(), trace = false, timeout = Inf, engine = :symjosr)
 
 An antiderivative of `f` in `x` by the RUBI rules, or `nothing` when they do not give
 one, or not within `timeout` seconds. With `trace = true`, a named tuple of the result,
@@ -766,8 +770,13 @@ SymJ's own long computations (`cancel`, `gcd`, `expand`, …) stop at it too
 is not limited. A `SymJ.with_time_limit` around the call limits it the same way. Calls on
 different tasks or threads are independent. A call made during another (nested) also
 keeps the outer call's deadline.
+
+`engine = :base` integrates with the driver of OSRIntegrationBase, the code shared with
+SymbolicUtilsOSR, on the same rules (`onbase.jl`). It is to replace this one.
 """
-function integrate(f, x::Sym; rules::RuleSet = load_rules(), trace::Bool = false, timeout::Real = Inf)
+function integrate(f, x::Sym; rules::RuleSet = load_rules(), trace::Bool = false, timeout::Real = Inf, engine::Symbol = :symjosr)
+    engine === :base && return OnBase.integrate(f, x, OnBase.rules(rules); timeout, trace)
+    engine === :symjosr || throw(ArgumentError("integrate: engine $(repr(engine)) is not :symjosr or :base"))
     g = subs(_s(f), x => X)
     steps = OSRRule[]
     status = :integrated
