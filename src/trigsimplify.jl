@@ -51,12 +51,12 @@ function _trig_simplify_rules()
     # If n is an integer, Tan[z]^n/(a + b Tan[z]^n) == 1/(b + a Cot[z]^n), and likewise
     for (f, G) in (("tan", cot), ("cot", tan), ("sec", cos), ("csc", sin))
         rule(_tsm("u.", _tsp(_tsf(f), "n."), _tsp(_tsa("a_", _tsm("b.", _tsp(_tsf(f), "n."))), -1)),
-            m -> _tsposint(m[:n]) && m[:a].kind != SymJ.ADD ? m[:u] / (m[:b] + m[:a] * G(m[:v])^m[:n]) : nothing)
+            m -> _tsposint(m[:n]) && !issum(m[:a]) ? m[:u] / (m[:b] + m[:a] * G(m[:v])^m[:n]) : nothing)
     end
     # If n is an integer, Tan[z]^n/(a + b Sec[z]^n) == Sin[z]^n/(b + a Cos[z]^n), and for cot, csc
     for (f, g, F, G) in (("tan", "sec", sin, cos), ("cot", "csc", cos, sin))
         rule(_tsm("u.", _tsp(_tsf(f), "n."), _tsp(_tsa("a_", _tsm("b.", _tsp(_tsf(g), "n."))), -1)),
-            m -> _tsposint(m[:n]) && m[:a].kind != SymJ.ADD ?
+            m -> _tsposint(m[:n]) && !issum(m[:a]) ?
                 m[:u] * F(m[:v])^m[:n] / (m[:b] + m[:a] * G(m[:v])^m[:n]) : nothing)
     end
     # a Sec[z] + b Tan[z] == Sec[z] (a + b Sin[z]), a Csc[z] + b Cot[z] == Csc[z] (a + b Cos[z]),
@@ -93,15 +93,15 @@ end
 const _TSR = Ref{Any}(nothing)
 _ts_rules() = _TSR[] === nothing ? (_TSR[] = _trig_simplify_rules()) : _TSR[]
 
-_has_trig(u) = u isa Sym && ((u.kind == SymJ.FN && u.name in _TRIG) || any(_has_trig, u.args) || any(_has_trig, u.exps))
+_has_trig(u) = u isa Sym && (isfn(u, _TRIG) || anychild(_has_trig, u))
 
 # The coefficients a, b, c of the rules for sums of trig functions of v are free of trig
 # functions of v. Mathematica has cos(x)^3 sec(x)^2 as Cos[x], so RUBI's a, b never have
 # them; SymJ keeps both, and cos(x)^3 sec(x)^2 x e^sin(x) - sec(x)^2 sin(x) e^sin(x)
 # (4.7.7 #798) matched a sec(x)^m + b cos(x)^n with a, b the rest of each term: the result
 # was no simpler, so TrigSimplifyQ held for every form the rules gave it (0.5 s -> 46 s).
-_has_trig_of(e::Sym, v) = (e.kind == SymJ.FN && e.name in _TRIG && isequal(e.args[1], v)) ||
-    any(a -> _has_trig_of(a, v), e.args) || any(a -> _has_trig_of(a, v), e.exps)
+_has_trig_of(e::Sym, v) = (isfn(e, _TRIG) && isequal(fnarg(e), v)) ||
+    anychild(a -> _has_trig_of(a, v), e)
 _has_trig_of(e, v) = false
 # One match m of a rule with right side f: its value, or nothing, and the next match is
 # tried. The matches are not listed first (eachmatch): sin(z)^2 v + u + w has 32,764 for a
@@ -123,7 +123,7 @@ function _trig_simplify_aux(u::Sym)
 end
 function _trig_simplify(u)
     (u isa Sym && _has_trig(u)) || return u
-    isempty(u.args) || (u = SymJ._rw_parts(_trig_simplify, u))
+    isatom(u) || (u = mapparts(_trig_simplify, u))
     _trig_simplify_aux(u)
 end
 FUNCS["TrigSimplify"] = u -> _trig_simplify(_s(u))
@@ -141,11 +141,11 @@ FUNCS["CalculusFreeQ"] = (u, x = nothing) -> !(u isa Sym && _has_int(u))
 # in 0.3 s. (With only the time allowed by Block below, seven such problems still timed
 # out, each trying the rule for several of its sub-integrals.)
 _trig_rational(u, x) = !(u isa Sym) || !has(u, x) ||
-    (u.kind == SymJ.POW ? _isinteger(u.args[2]) && _trig_rational(u.args[1], x) :
-     u.kind == SymJ.MUL ? all(e -> _isinteger(e), (e for (a, e) in zip(u.args, u.exps) if has(a, x))) &&
-        all(a -> _trig_rational(a, x), u.args) :
-     u.kind == SymJ.FN ? u.name in _TRIG :
-     all(a -> _trig_rational(a, x), u.args))
+    (ispow(u) ? _isinteger(powexp(u)) && _trig_rational(powbase(u), x) :
+     isprod(u) ? all(e -> _isinteger(e), (e for (a, e) in factorpairs(u) if has(a, x))) &&
+        all(a -> _trig_rational(a, x), bases(u)) :
+     isfn(u) ? fnname(u) in _TRIG :
+     all(a -> _trig_rational(a, x), subexprs(u)))
 FUNCS["RationalFunctionOfTrigQ"] = (u, x) -> _trig_rational(_s(u), _s(x))
 # extra guards for rules as OSR has them, (file, id) => constraints, put first
 const HOST_GUARDS = Dict{Tuple{String,Int},Vector{Any}}(
@@ -154,31 +154,3 @@ const HOST_GUARDS = Dict{Tuple{String,Int},Vector{Any}}(
     # integrand that comes to it, and its FunctionOfLog[Cancel[x u], x] cancels first
     ("3-logarithms/3.5-Miscellaneous-logarithms.json", 44) => Any[Any["HasLogQ", "u", "x"]],
 )
-
-# Block[{$ShowSteps = False, …}, body]: the body (its bindings only turn off step display).
-# RUBI uses it in 4.7.5 #72 alone, to try the integral the substitution gives. Here the
-# trials of one integration have BLOCK_TIME seconds between them, and a trial that runs
-# past what is left fails (the rules after #72 are tried), as do the trials after it.
-# 1/(i tan(x)^3 + 1), from 1/(coth(x)^3 + 1) (6.4.7 #50), gives a rational function with
-# complex coefficients that took the whole time limit; the hyperbolic rules after #72
-# take 0.3 s. (A limit for each trial was not enough: 6.3.1 #44 tried #72 for 21 of its
-# sub-integrals, 21 s.) Integrands that were cut off are not remembered as failures.
-const BLOCK_TIME = Ref(5.0)
-SPECIAL["Block"] = function (as, c::Ctx)
-    length(as) == 2 || throw(OSRError("Block: arity"))
-    st = _state()
-    st.rules === nothing && return ev(as[2], c)
-    st.block_left > 0 || throw(GiveUp(nothing))
-    old, failed, t0 = st.deadline, copy(st.failed), time()
-    st.deadline = min(old, t0 + st.block_left)
-    try
-        SymJ.with_time_limit(() -> ev(as[2], c), st.block_left)
-    catch err
-        (_timedout(err) && time() < old) || rethrow()
-        st.failed = failed
-        throw(GiveUp(nothing))
-    finally
-        st.deadline = old
-        st.block_left -= time() - t0
-    end
-end

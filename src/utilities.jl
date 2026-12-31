@@ -5,39 +5,6 @@
 
 using SymJ: expand, cancel, apart, subs
 
-# giving up: Unintegrable[u, x] and CannotIntegrate[u, x] stop the integration
-struct GiveUp <: Exception
-    integrand::Any
-    limit::Bool               # the depth limit, which stops the whole integration
-end
-GiveUp(u) = GiveUp(u, false)
-
-FUNCS["Unintegrable"] = (u, x) -> throw(GiveUp(u))
-FUNCS["CannotIntegrate"] = (u, x) -> throw(GiveUp(u))
-
-# Int[u, x]: integrate, recursively
-SPECIAL["Int"] = (as, c) -> begin
-    u = _s(ev(as[1], c))
-    v = ev(as[2], c)
-    v == X || throw(OSRError("Int in a variable other than x"))
-    _int(u, c.depth + 1)
-end
-# IntHide[u, x]: Int, with its steps hidden when RUBI shows steps
-SPECIAL["IntHide"] = SPECIAL["Int"]
-# IntegralFreeQ[u]: u has no integral left. Its argument is an IntHide in 3.3 #50 (the
-# integral tried first): an Unintegrable there makes it false, where in a guard it would
-# stop the whole integration (guards_hold rethrows GiveUp).
-SPECIAL["IntegralFreeQ"] = function (as, c::Ctx)
-    length(as) == 1 || throw(OSRError("IntegralFreeQ: arity"))
-    v = try
-        ev(as[1], c)
-    catch err
-        err isa GiveUp && !err.limit && return false
-        rethrow()
-    end
-    !(v isa Sym && _has_int(v))
-end
-
 # substitution: Subst[u, x, v] and Subst[u, x -> v]
 FUNCS["Rule"] = (a, b) -> (_s(a) => _s(b))
 FUNCS["Subst"] = function (u, a, b = nothing)
@@ -52,24 +19,24 @@ const _RECIPROCAL_INVERSE = Dict(:asin => :acsc, :acos => :asec, :atan => :acot,
     :asec => :acos, :acsc => :asin, :asinh => :acsch, :acosh => :asech, :atanh => :acoth,
     :acoth => :atanh, :asech => :acosh, :acsch => :asinh)
 function _subst(u::Sym, x::Sym, v::Sym)
-    x.kind == SymJ.SYMBOL || return subs(u, x => v)
+    issym(x) || return subs(u, x => v)
     mv = FUNCS["NonfreeFactors"](v, x); bv = FUNCS["FreeFactors"](v, x)
-    n = isequal(mv, x) ? SymJ.ONE : (mv.kind == SymJ.POW && isequal(mv.args[1], x) ? mv.args[2] : nothing)
+    n = isequal(mv, x) ? SymJ.ONE : (ispow(mv) && isequal(powbase(mv), x) ? powexp(mv) : nothing)
     (n !== nothing && _isinteger(n) && _rat(n) < 0) || return subs(u, x => v)
     T = Sym(:𝓉)
     reps = Pair{Sym,Sym}[]
     walk(w) = begin
-        if w.kind == SymJ.FN && haskey(_RECIPROCAL_INVERSE, w.name) && length(w.args) == 1
-            z = w.args[1]
+        if isfn1(w, _RECIPROCAL_INVERSE)
+            z = fnarg(w)
             mz = FUNCS["NonfreeFactors"](z, x); az = FUNCS["FreeFactors"](z, x)
-            m = isequal(mz, x) ? SymJ.ONE : (mz.kind == SymJ.POW && isequal(mz.args[1], x) ? mz.args[2] : nothing)
+            m = isequal(mz, x) ? SymJ.ONE : (ispow(mz) && isequal(powbase(mz), x) ? powexp(mz) : nothing)
             if m !== nothing && _isinteger(m) && _rat(m) > 0
-                G = _RECIPROCAL_INVERSE[w.name]
+                G = _RECIPROCAL_INVERSE[fnname(w)]
                 push!(reps, w => apply_function(G, Sym[T^(-m * n) / (az * bv^m)]))
                 return
             end
         end
-        w.kind in (SymJ.ADD, SymJ.MUL, SymJ.POW, SymJ.FN) && foreach(walk, w.args)
+        isleaf(w) || foreach(walk, subexprs(w))
     end
     walk(u)
     isempty(reps) && return subs(u, x => v)
@@ -116,9 +83,9 @@ end
 # denominator (A, B, Q polynomials in x) when A^2 - B^2 Q has a lower degree than A^2,
 # with Q the only radicand, and only when the result is no larger than u; else nothing.
 function _rationalize_conjugate(u::Sym)
-    u.kind == SymJ.MUL || u.kind == SymJ.POW || return nothing
-    fs = u.kind == SymJ.MUL ? zip(u.args, u.exps) : ((u.args[1], u.args[2]),)
-    any(((b, e),) -> b.kind == SymJ.ADD && _isinteger(e) && _rat(e) < 0 && !isempty(_sqrt_radicands!(Sym[], b)), fs) ||
+    isprod(u) || ispow(u) || return nothing
+    fs = isprod(u) ? factorpairs(u) : (base_exp(u),)
+    any(((b, e),) -> issum(b) && _isinteger(e) && _rat(e) < 0 && !isempty(_sqrt_radicands!(Sym[], b)), fs) ||
         return nothing
     qs = unique(_sqrt_radicands!(Sym[], u))
     length(qs) == 1 || return nothing
@@ -129,11 +96,10 @@ function _rationalize_conjugate(u::Sym)
     n, d = subs(n, r => σ), subs(d, r => σ)
     (isempty(_sqrt_radicands!(Sym[], n)) && isempty(_sqrt_radicands!(Sym[], d))) || return nothing
     # only the sums with σ are multiplied out (P over D); the other factors stay as they are
-    facs(w) = w.kind == SymJ.MUL ? collect(zip(w.args, w.exps)) : w.kind == SymJ.POW ? [(w.args[1], w.args[2])] : [(w, SymJ.ONE)]
-    sums(f, k) = f.kind == SymJ.ADD && has(f, σ) && _isinteger(k) && _rat(k) > 0
+    sums(f, k) = issum(f) && has(f, σ) && _isinteger(k) && _rat(k) > 0
     dg(p) = length(something(_coeffs(expand(p), X), ())) - 1
     P, D, rest = SymJ.ONE, SymJ.ONE, n / d
-    for (f, k) in facs(d)
+    for (f, k) in allfactorpairs(d)
         sums(f, k) || continue
         cs = _coeffs(f, σ)
         (cs !== nothing && length(cs) == 2 && all(c -> FUNCS["PolynomialQ"](c, X), cs)) || continue
@@ -143,7 +109,7 @@ function _rationalize_conjugate(u::Sym)
         P, D, rest = P * (A - B * σ)^k, D * Δ^k, rest * f^k
     end
     isone(P) && return nothing
-    for (f, k) in facs(n)
+    for (f, k) in allfactorpairs(n)
         sums(f, k) && ((P, rest) = (P * f^k, rest / f^k))
     end
     cs = _coeffs(expand(P), σ)                   # σ^2 = Q: P = p0 + p1 σ
@@ -156,12 +122,12 @@ end
 function _sqrt_radicands!(out, u)
     u isa Sym || return out
     half(b, e) = e isa Sym && has(b, X) && _isrational(e) && denominator(_rat(e)) == 2 && push!(out, b)
-    if u.kind == SymJ.POW
-        half(u.args[1], u.args[2])
-    elseif u.kind == SymJ.MUL
-        foreach(((b, e),) -> half(b, e), zip(u.args, u.exps))
+    if ispow(u)
+        half(powbase(u), powexp(u))
+    elseif isprod(u)
+        foreach(((b, e),) -> half(b, e), factorpairs(u))
     end
-    foreach(a -> _sqrt_radicands!(out, a), u.args)
+    foreach(a -> _sqrt_radicands!(out, a), subexprs(u))
     out
 end
 # Mathematica's Simplify (the start of RUBI's SimplifyIntegrand) factors a polynomial
@@ -181,15 +147,15 @@ function _perfect_power_bases(u::Sym, x::Sym = X)
     isempty(ps) ? u : _s(subs(u, ps...))
 end
 function _pp_bases!(out, e::Sym, x::Sym)
-    if e.kind == SymJ.MUL
-        for (b, k) in zip(e.args, e.exps)
-            b.kind == SymJ.ADD && !_isinteger(k) && push!(out, b)
+    if isprod(e)
+        for (b, k) in factorpairs(e)
+            issum(b) && !_isinteger(k) && push!(out, b)
         end
-    elseif e.kind == SymJ.POW
-        b = e.args[1]
-        b.kind == SymJ.ADD && !_isinteger(e.args[2]) && push!(out, b)
+    elseif ispow(e)
+        b = powbase(e)
+        issum(b) && !_isinteger(powexp(e)) && push!(out, b)
     end
-    for a in e.args
+    for a in subexprs(e)
         a isa Sym && _pp_bases!(out, a, x)
     end
     out
@@ -214,19 +180,19 @@ function _linear_power(v::Sym, x::Sym = X)
     n = length(cs) - 1
     # (a + b x)^n has 2 n c[n] c[n-2] = (n - 1) c[n-1]^2: most polynomials stop here
     iszero(expand(2n * cs[n+1] * cs[n-1] - (n - 1) * cs[n]^2)) || return nothing
-    if v.kind == SymJ.ADD
+    if issum(v)
         v = _perfect_power(v, x)
         v === nothing && return nothing
     end
     fs = filter(t -> has(t, x), _factors(v))
     length(fs) == 1 || return nothing
     t = only(fs)
-    if t.kind == SymJ.ADD                          # c (a + b x + ...) with c outside
+    if issum(t)                          # c (a + b x + ...) with c outside
         w = _linear_power(t, x)
         return w === nothing ? nothing : (_s(v / t * w[1]), w[2], w[3])
     end
-    (t.kind == SymJ.POW && _isinteger(t.args[2]) && _linear_in(t.args[1], x)) || return nothing
-    (_s(v / t), t.args[1], t.args[2])
+    (ispow(t) && _isinteger(powexp(t)) && _linear_in(powbase(t), x)) || return nothing
+    (_s(v / t), powbase(t), powexp(t))
 end
 # RUBI's 2.3 rules for F^(a + b v) and u^m F^(c v), v (u) a power of a linear function that is
 # written out. Its sources don't define these; this is what the rules need of them.
@@ -241,19 +207,19 @@ FUNCS["PowerOfLinearMatchQ"] = function (v, x)
     fs = filter(t -> has(t, x), _factors(_s(v)))
     length(fs) == 1 || return false
     t = only(fs)
-    _linear_in(t, x) || (t.kind == SymJ.POW && _linear_in(t.args[1], x) && !has(t.args[2], x))
+    _linear_in(t, x) || (ispow(t) && _linear_in(powbase(t), x) && !has(powexp(t), x))
 end
 # l^m (g l^n)^p with g l^n written out is g^p l^(m + n p), l linear, m and p integers:
 # Mathematica's Simplify finds it, as in 1/((d + e x)^2 (c d^2 + 2 c d e x + c e^2 x^2))
 # (1.2.1.2 #1005), and no rule of RUBI's load order does it for an integer p
 function _join_linear_powers(u::Sym)
-    u.kind == SymJ.MUL || return nothing
+    isprod(u) || return nothing
     fs = filter(t -> has(t, X), _factors(u))
     length(fs) >= 2 || return nothing
-    bs = [t.kind == SymJ.POW ? (t.args[1], t.args[2]) : (t, SymJ.ONE) for t in fs]
+    bs = [base_exp(t) for t in fs]
     any(((l, m),) -> _isinteger(m) && _linear_in(l, X), bs) || return nothing
     for (i, (b, e)) in enumerate(bs)
-        (b.kind == SymJ.ADD && _isinteger(e) && !_linear_in(b, X)) || continue
+        (issum(b) && _isinteger(e) && !_linear_in(b, X)) || continue
         p = _linear_power(b, X)
         p === nothing && continue
         for (j, (l, m)) in enumerate(bs)
@@ -272,7 +238,7 @@ end
 const _QUARTER = Dict(:sin => (:cos, 1), :cos => (:sin, -1), :tan => (:cot, -1), :cot => (:tan, -1),
     :sec => (:csc, -1), :csc => (:sec, 1))
 function _quarter_shift(w)
-    w.kind == SymJ.ADD || return nothing
+    issum(w) || return nothing
     for t in _terms(w)
         r = t / SymJ.PI
         (_isrational(r) && _isinteger(2r) && !iszero(r)) || continue
@@ -282,14 +248,14 @@ function _quarter_shift(w)
 end
 function _unshift_trig(u)
     (u isa Sym && _has_trig_function(u)) || return u
-    args = Set(a.args[1] for a in _trig_fns!(Sym[], u))
+    args = Set(fnarg(a) for a in _trig_fns!(Sym[], u))
     function un(e)
         e isa Sym || return e
-        if e.kind == SymJ.FN && haskey(_QUARTER, e.name) && length(e.args) == 1
-            q = _quarter_shift(e.args[1])
+        if isfn1(e, _QUARTER)
+            q = _quarter_shift(fnarg(e))
             if q !== nothing && q[1] in args
                 v, k = q
-                f, s = e.name, 1
+                f, s = fnname(e), 1
                 for _ in 1:mod(k, 4)
                     g, c = _QUARTER[f]
                     f, s = g, s * c
@@ -298,15 +264,15 @@ function _unshift_trig(u)
             end
         end
         # not inside a sum: DeactivateTrig puts a + b cos(x) as a + b sin(x + π/2) on purpose
-        (isempty(e.args) || e.kind == SymJ.ADD) ? e : SymJ._rw_parts(un, e)
+        (isatom(e) || issum(e)) ? e : mapparts(un, e)
     end
     un(u)
 end
-_trig_fns!(out, u) = (u isa Sym && (u.kind == SymJ.FN && haskey(_QUARTER, u.name) && length(u.args) == 1 ? push!(out, u) :
-    (foreach(a -> _trig_fns!(out, a), u.args); foreach(a -> _trig_fns!(out, a), u.exps))); out)
+_trig_fns!(out, u) = (u isa Sym && (isfn1(u, _QUARTER) ? push!(out, u) :
+    (eachchild(a -> _trig_fns!(out, a), u))); out)
 _has_trig_function(u) = !isempty(_trig_fns!(Sym[], u))
-_has_sin_cos(u) = u isa Sym && ((u.kind == SymJ.FN && (u.name === :sin || u.name === :cos)) ||
-    any(_has_sin_cos, u.args) || any(_has_sin_cos, u.exps))
+_has_sin_cos(u) = u isa Sym && ((isfn(u, (:sin, :cos))) ||
+    anychild(_has_sin_cos, u))
 
 # Mathematica's automatic form of a product of powers of sin and cos of one argument:
 # sin^p cos^-q is tan^p sec^(q-p) for p <= q, tan^q sin^(p-q) for p > q (Sin[x]/Cos[x] is
@@ -315,27 +281,27 @@ _has_sin_cos(u) = u isa Sym && ((u.kind == SymJ.FN && (u.name === :sin || u.name
 # the tangent rules).
 function _trig_ratios(u)
     u isa Sym || return u
-    isempty(u.args) && return u
-    u.kind == SymJ.MUL || return SymJ._rw_parts(_trig_ratios, u)
-    fs = Pair{Sym,Sym}[b => e for (b, e) in zip(u.args, u.exps)]
+    isatom(u) && return u
+    isprod(u) || return mapparts(_trig_ratios, u)
+    fs = Pair{Sym,Sym}[b => e for (b, e) in factorpairs(u)]
     changed = false
     for i in eachindex(fs), j in eachindex(fs)
         bi, ei = fs[i]; bj, ej = fs[j]
-        (bi.kind == SymJ.FN && bj.kind == SymJ.FN && length(bi.args) == 1 && length(bj.args) == 1) || continue
-        isequal(bi.args[1], bj.args[1]) || continue
+        (isfn1(bi) && isfn1(bj)) || continue
+        isequal(fnarg(bi), fnarg(bj)) || continue
         (_isinteger(ei) && _isinteger(ej) && _rat(ei) > 0 && _rat(ej) < 0) || continue
-        pair = (bi.name, bj.name)
+        pair = (fnname(bi), fnname(bj))
         pair in ((:sin, :cos), (:cos, :sin)) || continue
         t, r, l = pair == (:sin, :cos) ? (:tan, :sec, :sin) : (:cot, :csc, :cos)
         p, q = _rat(ei), -_rat(ej)
-        v = bi.args[1]
+        v = fnarg(bi)
         k = min(p, q)
         fs[i] = apply_function(t, Sym[v]) => Sym(k)
         fs[j] = (p <= q ? apply_function(r, Sym[v]) : apply_function(l, Sym[v])) => Sym(abs(q - p))
         changed = true
     end
-    changed || return SymJ._rw_parts(_trig_ratios, u)
-    Sym(u.num) * prod((_trig_ratios(b)^e for (b, e) in fs); init = SymJ.ONE)
+    changed || return mapparts(_trig_ratios, u)
+    Sym(coef(u)) * prod((_trig_ratios(b)^e for (b, e) in fs); init = SymJ.ONE)
 end
 
 # P(x) (c + d x)^n, P a polynomial and n not a nonnegative integer, as a sum of powers
@@ -344,12 +310,12 @@ end
 # (c + d x)^n, x], x] with m a positive integer (1.1.1.2 #12): expand + apart leaves
 # x^3 sqrt(a + b x) as it is. Nothing when u is not of this form.
 function _expand_linear_product(u::Sym)
-    u.kind == SymJ.MUL || return nothing
+    isprod(u) || return nothing
     fs = _factors(u)
-    i = findfirst(f -> f.kind == SymJ.POW && FUNCS["LinearQ"](f.args[1], X) && _free(f.args[2], X) &&
-                       !(_isinteger(f.args[2]) && _rat(f.args[2]) >= 0), fs)
+    i = findfirst(f -> ispow(f) && FUNCS["LinearQ"](powbase(f), X) && _free(powexp(f), X) &&
+                       !(_isinteger(powexp(f)) && _rat(powexp(f)) >= 0), fs)
     i === nothing && return _expand_log_linear_product(u, fs)
-    w, n = fs[i].args
+    w, n = base_exp(fs[i])
     P = prod(fs[j] for j in eachindex(fs) if j != i; init = SymJ.ONE)
     ps = _linear_powers(P, w)
     ps === nothing && return nothing
@@ -371,15 +337,15 @@ end
 # (8.6 #179, #180, #188-#191). The coefficients are factored when that is shorter (RUBI's
 # SimplifyTerm): (b c - a d)^k/b^k. The sum, or nothing.
 function _expand_power_times_exp(u::Sym)
-    u.kind == SymJ.MUL || return nothing
-    isexp(f) = f.kind == SymJ.POW && _free(f.args[1], X) && has(f.args[2], X) && _linear_in(f.args[2], X)
+    isprod(u) || return nothing
+    isexp(f) = ispow(f) && _free(powbase(f), X) && has(powexp(f), X) && _linear_in(powexp(f), X)
     fs = _factors(u)
     any(isexp, fs) || return nothing
     F = prod(filter(isexp, fs))
     rest = filter(!isexp, fs)
-    i = findfirst(f -> f.kind == SymJ.POW && _linear_in(f.args[1], X) && _free(f.args[2], X) && !_isinteger(f.args[2]), rest)
+    i = findfirst(f -> ispow(f) && _linear_in(powbase(f), X) && _free(powexp(f), X) && !_isinteger(powexp(f)), rest)
     i === nothing && return nothing
-    w, m = rest[i].args
+    w, m = base_exp(rest[i])
     ps = _linear_powers(prod(rest[j] for j in eachindex(rest) if j != i; init = SymJ.ONE), w)
     (ps === nothing || count(!iszero, ps) < 2) && return nothing
     short(p) = (f = FUNCS["Factor"](p); leafcount(f) < leafcount(p) ? f : p)
@@ -405,11 +371,10 @@ end
 # each has its rule (3.3 #13, then the substitution x -> d + e x).
 function _linear_in_log!(out, u)
     u isa Sym || return out
-    if u.kind == SymJ.FN && u.name === :log && length(u.args) == 1
-        _linear_parts!(out, u.args[1])
+    if isfn1(u, :log)
+        _linear_parts!(out, fnarg(u))
     else
-        foreach(a -> _linear_in_log!(out, a), u.args)
-        foreach(a -> _linear_in_log!(out, a), u.exps)
+        eachchild(a -> _linear_in_log!(out, a), u)
     end
     out
 end
@@ -418,21 +383,21 @@ function _linear_parts!(out, u)
     if FUNCS["LinearQ"](u, X)
         push!(out, u)
     else
-        foreach(a -> _linear_parts!(out, a), u.args)
-        foreach(e -> has(e, X) && push!(out, e), u.exps)    # x in an exponent: not of this form
+        foreach(a -> _linear_parts!(out, a), subexprs(u))
+        foreach(e -> has(e, X) && push!(out, e), exps(u))    # x in an exponent: not of this form
     end
     out
 end
 function _expand_log_linear_product(u::Sym, fs)
     # (a + b log(...))^n, or log(...)^n itself (x/log(c (a + b x)), from 3.4 #123)
-    logbase(B) = B.kind == SymJ.ADD ? any(t -> has(t, X) && !isempty(_linear_in_log!(Sym[], t)), _terms(B)) :
-                 B.kind == SymJ.FN && B.name === :log && !isempty(_linear_in_log!(Sym[], B))
-    i = findfirst(f -> f.kind == SymJ.POW && _free(f.args[2], X) &&
-                       !(_isinteger(f.args[2]) && _rat(f.args[2]) >= 0) && logbase(f.args[1]), fs)
+    logbase(B) = issum(B) ? any(t -> has(t, X) && !isempty(_linear_in_log!(Sym[], t)), _terms(B)) :
+                 isfn(B, :log) && !isempty(_linear_in_log!(Sym[], B))
+    i = findfirst(f -> ispow(f) && _free(powexp(f), X) &&
+                       !(_isinteger(powexp(f)) && _rat(powexp(f)) >= 0) && logbase(powbase(f)), fs)
     i === nothing && return nothing
-    base = fs[i].args[1]
+    base = powbase(fs[i])
     ls = unique(_linear_in_log!(Sym[], base))
-    (length(ls) == 1 && (base.kind != SymJ.ADD || all(t -> !has(t, X) || !isempty(_linear_in_log!(Sym[], t)), _terms(base)))) || return nothing
+    (length(ls) == 1 && (!issum(base) || all(t -> !has(t, X) || !isempty(_linear_in_log!(Sym[], t)), _terms(base)))) || return nothing
     # x only in the logs' arguments, through the one linear w
     w = only(ls)
     has(subs(base, w => Sym(:𝓌)), X) && return nothing
@@ -455,16 +420,16 @@ FUNCS["ExpandIntegrand"] = function (as...)
     # over the roots of v's binomial or quadratic when u has a function of x or a power
     # with x in the exponent (sin(c + d x), log(x), F^x): a power of a polynomial,
     # (a + b x^4)^p, is done faster by other rules (1.2.2.3 #181)
-    if w.kind != SymJ.ADD && _transcendental_in_x(u)
+    if !issum(w) && _transcendental_in_x(u)
         w2 = _split_roots(v)
         w2 === nothing && (w2 = _split_trinomial(v))
         w2 === nothing || (w = w2)
     end
-    w.kind == SymJ.ADD && has(u, X) && return sum(u * t for t in _terms(w); init = SymJ.ZERO)
+    issum(w) && has(u, X) && return sum(u * t for t in _terms(w); init = SymJ.ZERO)
     # the product expanded when that gives a sum; else u w, as RUBI's DistributeOverTerms
     # (plain expansion multiplied out (d + e x)^-5 in F^(c (a + b x)) (d + e x)^-5, 2.1 #18)
     z = _expand_integrand(u * v)
-    z.kind == SymJ.ADD ? z : u * w
+    issum(z) ? z : u * w
 end
 function _expand_integrand(u::Sym)
     v = _expand_root_denominator(u)
@@ -483,7 +448,7 @@ function _expand_integrand(u::Sym)
     if _is_rational_in_x(u)
         e = expand(u)
         v = try apart(e, X) catch; e end
-        return v.kind == SymJ.ADD ? v : e.kind == SymJ.ADD ? e : u
+        return issum(v) ? v : issum(e) ? e : u
     end
     # RUBI's ExpandExpression, before plain expansion: the rational factors in partial
     # fractions, each term times the other factors (SmartApart[RationalFunctionFactors[u,
@@ -511,8 +476,8 @@ end
 # none (4.1.7 #423, #424). Only for a sum with x in a denominator (a polynomial is
 # expanded below). The sum, or nothing.
 function _expand_sum_power(u::Sym)
-    b, p = u.kind == SymJ.POW ? (u.args[1], u.args[2]) : (u, SymJ.ONE)
-    (b.kind == SymJ.ADD && _isinteger(p) && 0 < _rat(p) <= 12) || return nothing
+    b, p = base_exp(u)
+    (issum(b) && _isinteger(p) && 0 < _rat(p) <= 12) || return nothing
     ts = _terms(b)
     any(t -> has(SymJ.numer_denom(t)[2], X), ts) || return nothing
     # term by term: expand would multiply out the denominators' powers too
@@ -521,7 +486,7 @@ function _expand_sum_power(u::Sym)
         ws = _terms(_s(sum(w * t for w in ws for t in ts)))
     end
     v = _s(sum(ws))
-    v.kind == SymJ.ADD ? v : nothing
+    issum(v) ? v : nothing
 end
 # RUBI's ExpandIntegrand[u_^m_.*(a_. + c_.*u_^n_)^p_, x] for p = -1, n even, 0 <= m < n and
 # m != n/2, as its RationalFunctionExpand uses it on the rational factors of f(x) x^m/(a +
@@ -533,8 +498,8 @@ end
 function _split_even_binomial(u::Sym)
     _transcendental_in_x(u) || return nothing
     nu, de = SymJ.numer_denom(u)
-    fs = de.kind == SymJ.MUL ? collect(zip(de.args, de.exps)) : [(de, SymJ.ONE)]
-    hits = [f for (f, e) in fs if f.kind == SymJ.ADD && isone(e) && has(f, X) && _is_rational_in_x(f)]
+    fs = isprod(de) ? collect(factorpairs(de)) : [(de, SymJ.ONE)]
+    hits = [f for (f, e) in fs if issum(f) && isone(e) && has(f, X) && _is_rational_in_x(f)]
     length(hits) == 1 || return nothing
     cs = _coeffs(only(hits), X)
     cs === nothing && return nothing
@@ -543,7 +508,7 @@ function _split_even_binomial(u::Sym)
     rest = _s(u * only(hits))
     # x^m the only other rational factor
     m = SymJ.ZERO
-    for (f, e) in (rest.kind == SymJ.MUL ? zip(rest.args, rest.exps) : [(rest, SymJ.ONE)])
+    for (f, e) in (isprod(rest) ? factorpairs(rest) : [(rest, SymJ.ONE)])
         if isequal(f, X) && _isinteger(e)
             m = e
         elseif has(f, X) && _is_rational_in_x(f) && _isinteger(e)
@@ -554,24 +519,24 @@ function _split_even_binomial(u::Sym)
     a, c = cs[1], cs[n+1]
     q, z = FUNCS["Rt"](-a * c, 2), X^(n ÷ 2)
     v = _s(c / (2q) * rest / (c * z - q) - c / (2q) * rest / (c * z + q))
-    v.kind == SymJ.ADD ? v : nothing
+    issum(v) ? v : nothing
 end
 # u = N/b^k (k = 1, 2, ...) with one factor b = A + β sqrt(Q), A and β free of x and A
 # nonzero, Q quadratic in x: N/b^(k-1), b, A, β and Q, or nothing
 function _root_denominator(u::Sym)
-    fs = u.kind == SymJ.MUL ? zip(u.args, u.exps) : u.kind == SymJ.POW ? ((u.args[1], u.args[2]),) : return nothing
+    fs = isprod(u) ? factorpairs(u) : ispow(u) ? (base_exp(u),) : return nothing
     found = nothing
     for (b, e) in fs
-        (b.kind == SymJ.ADD && _isinteger(e) && _rat(e) < 0) || continue
+        (issum(b) && _isinteger(e) && _rat(e) < 0) || continue
         xs = [t for t in _terms(b) if has(t, X)]
         length(xs) == 1 || continue
         β = _s(FUNCS["FreeFactors"](only(xs), X))
         r = _s(only(xs) / β)
-        (r.kind == SymJ.POW && isequal(r.args[2], SymJ.ONE / 2)) || continue
-        cs = _coeffs(r.args[1], X)
+        (ispow(r) && isequal(powexp(r), SymJ.ONE / 2)) || continue
+        cs = _coeffs(powbase(r), X)
         (cs !== nothing && length(cs) == 3) || continue
         found === nothing || return nothing
-        found = (b, _s(b - only(xs)), β, r.args[1])
+        found = (b, _s(b - only(xs)), β, powbase(r))
     end
     found === nothing ? nothing : (_s(u * found[1]), found...)
 end
@@ -593,7 +558,7 @@ function _expand_root_denominator(u::Sym)
     (d === nothing || _transcendental_in_x(u)) && return nothing
     N, b, A, β, Q = d
     M = expand(N)
-    M.kind == SymJ.ADD && return _s(sum(t / b for t in _terms(M)))
+    issum(M) && return _s(sum(t / b for t in _terms(M)))
     has(N, X) || _double_root(A, β, Q) === nothing || return nothing
     m = _monomial(N, X)
     m !== nothing && _isinteger(m[2]) && _rat(m[2]) > 0 && isodd(_rat(m[2])) && iszero(_coeffs(Q, X)[2]) && return nothing
@@ -606,11 +571,11 @@ end
 # rationalized factor by factor (Welz #4: 1/(2x + sqrt(x^2 + 1))^2 is (2x - sqrt(x^2 +
 # 1))^2/(3x^2 - 1)^2). u with each such factor rationalized, or nothing.
 function _rationalize_sqrt_denominator(u::Sym)
-    fs = u.kind == SymJ.MUL ? collect(zip(u.args, u.exps)) : u.kind == SymJ.POW ? [(u.args[1], u.args[2])] : return nothing
+    fs = isprod(u) ? collect(factorpairs(u)) : ispow(u) ? [base_exp(u)] : return nothing
     changed = false
     out = Sym[]
     for (b, e) in fs
-        r = (b.kind == SymJ.ADD && _isinteger(e) && _rat(e) < 0) ? _sqrt_binomial_inverse(b) : nothing
+        r = (issum(b) && _isinteger(e) && _rat(e) < 0) ? _sqrt_binomial_inverse(b) : nothing
         if r === nothing
             push!(out, b^e)
         else
@@ -619,7 +584,7 @@ function _rationalize_sqrt_denominator(u::Sym)
         end
     end
     changed || return nothing
-    _s((u.kind == SymJ.MUL ? Sym(u.num) : SymJ.ONE) * prod(out))
+    _s((isprod(u) ? Sym(coef(u)) : SymJ.ONE) * prod(out))
 end
 # b = a x^n + β sqrt(c + d x^(2n)) (a, β, c, d, n free of x, c and n nonzero): 1/b
 # rationalized, else nothing
@@ -632,9 +597,9 @@ function _sqrt_binomial_inverse(b::Sym)
         a, n = m
         β = FUNCS["FreeFactors"](t2, X)
         r = FUNCS["NonfreeFactors"](t2, X)
-        (r.kind == SymJ.POW && isequal(r.args[2], SymJ.ONE / 2)) || continue
-        q = r.args[1]
-        ms = q.kind == SymJ.ADD ? _monomials(q, X) : nothing
+        (ispow(r) && isequal(powexp(r), SymJ.ONE / 2)) || continue
+        q = powbase(r)
+        ms = issum(q) ? _monomials(q, X) : nothing
         (ms === nothing || length(ms) != 2) && continue
         c = get(ms, SymJ.ZERO, nothing)
         c === nothing && continue
@@ -653,13 +618,13 @@ end
 # of E merge with F^(c (a + b x)) and the denominator is multiplied out. u with each such
 # factor's terms, or nothing.
 function _expand_exp_linear_powers(u::Sym)
-    u.kind == SymJ.MUL || return nothing
+    isprod(u) || return nothing
     K = nothing
     lin = Tuple{Sym,Sym}[]                       # the factors (a + b F^v, m)
-    rest = Sym(u.num)
+    rest = Sym(coef(u))
     neg = false
-    for (f, m) in zip(u.args, u.exps)
-        k = f.kind == SymJ.ADD && _isinteger(m) ? _exp_linear_kernel(f) : nothing
+    for (f, m) in factorpairs(u)
+        k = issum(f) && _isinteger(m) ? _exp_linear_kernel(f) : nothing
         if k === nothing || (K !== nothing && !isequal(k, K))
             rest *= f^m
             continue
@@ -669,10 +634,10 @@ function _expand_exp_linear_powers(u::Sym)
         _rat(m) < 0 && (neg = true)
     end
     (neg && length(lin) <= 2) || return nothing
-    T = _fresh(1)
+    T = OSR.fresh(KERNEL, 1)
     w = prod(subs(f, K => T)^m for (f, m) in lin)
     v = try apart(w, T) catch; return nothing end
-    v.kind == SymJ.ADD || return nothing
+    issum(v) || return nothing
     sum(rest * subs(t, T => K) for t in _terms(v))
 end
 # f = a + b F^v (a, b free of x, F^v a power with x only in its exponent, F free of x):
@@ -685,7 +650,7 @@ function _exp_linear_kernel(f::Sym)
         _free(t, X) && continue
         k === nothing || return nothing
         r = FUNCS["NonfreeFactors"](t, X)
-        (r.kind == SymJ.POW && _free(r.args[1], X) && has(r.args[2], X)) || return nothing
+        (ispow(r) && _free(powbase(r), X) && has(powexp(r), X)) || return nothing
         k = r
     end
     k
@@ -709,26 +674,25 @@ function _apart_kernel(u::Sym)
     xpar = has(w, X)
     # (with x a parameter, a sum is not taken apart: its terms are already fractions,
     # and putting them together over one denominator first took 0.7 s in 3.3 #197)
-    xpar && u.kind == SymJ.ADD && return nothing
+    xpar && issum(u) && return nothing
     w = subs(xpar ? subs(w, X => _XPAR) : w, _KERNEL => X)
     (_is_rational_in_x(w) && has(SymJ.numer_denom(w)[2], X)) || return nothing
     cx = _has_imaginary(w)
     cx && (w = subs(w, Sym(im) => _IOTA))
     v = try apart(w, X) catch; return nothing end
-    v.kind == SymJ.ADD || return nothing
+    issum(v) || return nothing
     cx && (v = subs(v, _IOTA => Sym(im)))
-    v.kind == SymJ.ADD || return nothing
+    issum(v) || return nothing
     v = subs(v, X => only(ks))
     xpar ? subs(v, _XPAR => X) : v
 end
 # the trig functions and logarithms of u with x in them
 function _apart_kernels!(out, u)
     u isa Sym || return out
-    if u.kind == SymJ.FN && (u.name in _TRIG || u.name === :log) && has(u, X)
+    if isfn(u) && (fnname(u) in _TRIG || fnname(u) === :log) && has(u, X)
         push!(out, u)
     else
-        foreach(a -> _apart_kernels!(out, a), u.args)
-        foreach(a -> _apart_kernels!(out, a), u.exps)
+        eachchild(a -> _apart_kernels!(out, a), u)
     end
     out
 end
@@ -740,16 +704,16 @@ end
 const _XN = SymJ.Sym(:ξ)
 function _x_exponents!(out, u)
     u isa Sym || return out
-    if u.kind == SymJ.POW && isequal(u.args[1], X)
-        push!(out, u.args[2])
-    elseif u.kind == SymJ.MUL
-        for (a, e) in zip(u.args, u.exps)
+    if ispow(u) && isequal(powbase(u), X)
+        push!(out, powexp(u))
+    elseif isprod(u)
+        for (a, e) in factorpairs(u)
             isequal(a, X) ? push!(out, e) : _x_exponents!(out, a)
         end
     elseif isequal(u, X)
         push!(out, SymJ.ONE)
     else
-        foreach(a -> _x_exponents!(out, a), u.args)
+        foreach(a -> _x_exponents!(out, a), subexprs(u))
     end
     out
 end
@@ -761,18 +725,18 @@ function _apart_power(u::Sym)
     n = es[i]
     function rep(e)
         e isa Sym || return e
-        e.kind == SymJ.POW && isequal(e.args[1], X) && return _XN^_s(e.args[2] / n)
-        if e.kind == SymJ.MUL
-            return Sym(e.num) * prod((isequal(a, X) ? _XN^_s(k / n) : rep(a)^k for (a, k) in zip(e.args, e.exps)); init = SymJ.ONE)
+        ispow(e) && isequal(powbase(e), X) && return _XN^_s(powexp(e) / n)
+        if isprod(e)
+            return Sym(coef(e)) * prod((isequal(a, X) ? _XN^_s(k / n) : rep(a)^k for (a, k) in factorpairs(e)); init = SymJ.ONE)
         end
-        isempty(e.args) ? e : SymJ._rw_parts(rep, e)
+        isatom(e) ? e : mapparts(rep, e)
     end
     w = rep(u)
     has(w, X) && return nothing
     w = subs(w, _XN => X)
     (_is_rational_in_x(w) && has(SymJ.numer_denom(w)[2], X)) || return nothing
     v = try apart(w, X) catch; return nothing end
-    v.kind == SymJ.ADD || return nothing
+    issum(v) || return nothing
     subs(v, X => X^n)
 end
 # (d + e x)/(a + b x + c x^2), b^2 - 4 a c ≠ 0, over the roots of the quadratic, which
@@ -794,7 +758,7 @@ function _split_quadratic(u::Sym)
     # is left to partial fractions: sqrt of its discriminant (b^2) stays unsimplified, and
     # b - sqrt(b^2) is 0 for b > 0 (RUBI's Rt simplifies it)
     f = try factor(d) catch; d end
-    (f.kind == SymJ.POW || (f.kind == SymJ.MUL && count(a -> has(a, X), f.args) >= 2)) && return nothing
+    (ispow(f) || (isprod(f) && count(a -> has(a, X), bases(f)) >= 2)) && return nothing
     q = FUNCS["Rt"](disc, 2)
     r = (2c * dd - b * e) / q
     (e + r) / (b - q + 2c * X) + (e - r) / (b + q + 2c * X)
@@ -810,15 +774,14 @@ end
 # rational function alone keeps its real partial fractions.
 const _ROOTSYMS = [SymJ.Sym(Symbol("ρ", k)) for k in 1:6]
 _transcendental_in_x(u) = u isa Sym && has(u, X) &&
-    ((u.kind == SymJ.FN && u.name !== :sqrt) || (u.kind == SymJ.POW && has(u.args[2], X)) ||
-     (u.kind == SymJ.MUL && any(e -> has(e, X), u.exps)) ||
-     any(_transcendental_in_x, u.args))
+    ((isfn(u) && fnname(u) !== :sqrt) || (ispow(u) && has(powexp(u), X)) ||
+     (isprod(u) && any(e -> has(e, X), exps(u))) ||
+     any(_transcendental_in_x, subexprs(u)))
 function _split_roots(v::Sym)
     _is_rational_in_x(v) || return nothing
     nu, de = SymJ.numer_denom(v)
-    fs = de.kind == SymJ.MUL ? collect(zip(de.args, de.exps)) :
-         de.kind == SymJ.POW ? [(de.args[1], de.args[2])] : [(de, SymJ.ONE)]
-    c0 = de.kind == SymJ.MUL ? Sym(de.num) : SymJ.ONE
+    fs = allfactorpairs(de)
+    c0 = isprod(de) ? Sym(coef(de)) : SymJ.ONE
     B, j, k = nothing, 0, 0
     for (f, e) in fs
         has(f, X) || (c0 *= f^e; continue)
@@ -847,7 +810,7 @@ function _split_roots(v::Sym)
         disc = expand(b^2 - 4a * c)
         iszero(disc) && return nothing
         f = try factor(B) catch; B end                       # factors over the rationals
-        (f.kind == SymJ.POW || (f.kind == SymJ.MUL && count(a -> has(a, X), f.args) >= 2)) && return nothing
+        (ispow(f) || (isprod(f) && count(a -> has(a, X), bases(f)) >= 2)) && return nothing
         q = FUNCS["Rt"](disc, 2)
         rs = [(-b - q) / (2c), (-b + q) / (2c)]
         b = c
@@ -856,9 +819,9 @@ function _split_roots(v::Sym)
     end
     R = _ROOTSYMS[1:n]
     w = try apart(nu / (X^k * prod((X - r)^j for r in R)), X) catch; return nothing end
-    w.kind == SymJ.ADD || return nothing
+    issum(w) || return nothing
     w = subs(w, (R[i] => rs[i] for i in 1:n)...)
-    w.kind == SymJ.ADD || return nothing
+    issum(w) || return nothing
     sum(t / (c0 * b^j) for t in _terms(w); init = SymJ.ZERO)
 end
 
@@ -872,9 +835,8 @@ end
 function _split_trinomial(v::Sym)
     _is_rational_in_x(v) || return nothing
     nu, de = SymJ.numer_denom(v)
-    fs = de.kind == SymJ.MUL ? collect(zip(de.args, de.exps)) :
-         de.kind == SymJ.POW ? [(de.args[1], de.args[2])] : [(de, SymJ.ONE)]
-    c0 = de.kind == SymJ.MUL ? Sym(de.num) : SymJ.ONE
+    fs = allfactorpairs(de)
+    c0 = isprod(de) ? Sym(coef(de)) : SymJ.ONE
     B, j = nothing, 0
     for (f, e) in fs
         has(f, X) || (c0 *= f^e; continue)
@@ -900,7 +862,7 @@ function _split_trinomial(v::Sym)
     (m < 2n && !(m == n && j == 1)) || return nothing
     ρ = _ROOTSYMS[1]
     w = try apart(X^m / ((b - ρ + 2c * X^n)^j * (b + ρ + 2c * X^n)^j), X) catch; return nothing end
-    w.kind == SymJ.ADD || return nothing
+    issum(w) || return nothing
     q = FUNCS["Rt"](disc, 2)
     s = k * (4c)^j / c0
     sum(s * subs(t, ρ => q) for t in _terms(w); init = SymJ.ZERO)
@@ -910,9 +872,9 @@ end
 # sqrt(x^2 + x - 1) x/(x^4 - 2x^2 + 2) is a sum over x^2 - 1 ∓ i (Bondarenko #14). u
 # with the factors other than the non-integer powers so split, else nothing.
 function _expand_algebraic_trinomial(u::Sym)
-    u.kind == SymJ.MUL || return nothing
-    r, w = Sym(u.num), SymJ.ONE
-    for (f, e) in zip(u.args, u.exps)
+    isprod(u) || return nothing
+    r, w = Sym(coef(u)), SymJ.ONE
+    for (f, e) in factorpairs(u)
         if has(f, X) && !_isinteger(e)
             has(e, X) && return nothing
             w *= f^e
@@ -932,11 +894,10 @@ end
 const _KERNEL = SymJ.Sym(:κ)
 function _trig_kernels!(out, u)
     u isa Sym || return out
-    if u.kind == SymJ.FN && u.name in _TRIG && has(u, X)
+    if isfn(u, _TRIG) && has(u, X)
         push!(out, u)
     else
-        foreach(a -> _trig_kernels!(out, a), u.args)
-        foreach(a -> _trig_kernels!(out, a), u.exps)
+        eachchild(a -> _trig_kernels!(out, a), u)
     end
     out
 end
@@ -953,7 +914,7 @@ function _expand_trig(w::Sym)
             # multiplied out and no rule takes it (4.5.1.3 #241-#248)
             if _is_rational_in_x(wx) && has(SymJ.numer_denom(wx)[2], X)
                 v = try apart(wx, X) catch; wx end
-                v.kind == SymJ.ADD && return subs(v, X => only(ks))
+                issum(v) && return subs(v, X => only(ks))
             end
         end
     end
@@ -961,16 +922,16 @@ function _expand_trig(w::Sym)
 end
 
 function _expand_rational_factors(u::Sym)
-    u.kind == SymJ.MUL || return nothing
+    isprod(u) || return nothing
     r, w = SymJ.ONE, SymJ.ONE
-    for (a, k) in zip(u.args, u.exps)
+    for (a, k) in factorpairs(u)
         f = a^k
         _is_rational_in_x(f) ? (r *= f) : (w *= f)
     end
-    r *= Sym(u.num)
+    r *= Sym(coef(u))
     (has(r, X) && has(w, X)) || return nothing
     v = try apart(r, X) catch; return nothing end
-    v.kind == SymJ.ADD || return nothing
+    issum(v) || return nothing
     sum(t * w for t in _terms(v); init = SymJ.ZERO)
 end
 FUNCS["ExpandToSum"] = (as...) -> expand(length(as) == 3 ? _s(as[1]) * _s(as[2]) : _s(as[1]))
@@ -980,18 +941,17 @@ FUNCS["ExpandTrig"] = function (as...)
     length(as) == 3 || return _expand_trig(_s(as[1]))
     u, v = _s(as[1]), _s(as[2])
     w = _expand_trig(v)
-    w.kind == SymJ.ADD ? sum(u * t for t in _terms(w); init = SymJ.ZERO) : _expand_trig(u * v)
+    issum(w) ? sum(u * t for t in _terms(w); init = SymJ.ZERO) : _expand_trig(u * v)
 end
 
 function _is_rational_in_x(e::Sym)
-    k = e.kind
-    k in (SymJ.NUMBER, SymJ.SYMBOL, SymJ.CONSTANT, SymJ.PARAMETER) && return true
-    k == SymJ.ADD && return all(_is_rational_in_x, e.args)
+    isleaf(e) && return true
+    issum(e) && return all(_is_rational_in_x, subexprs(e))
     # a factor's exponent: an integer when its base has x, free of x otherwise (SymJ keeps
     # exp(z) in a product as the base E to the power z: e^(2 i f x) is not rational in x)
-    k == SymJ.MUL && return all(_is_rational_in_x, e.args) &&
-        all(i -> has(e.args[i], X) ? _isinteger(e.exps[i]) : !has(e.exps[i], X), eachindex(e.args))
-    k == SymJ.POW && return _is_rational_in_x(e.args[1]) && (!has(e.args[1], X) ? !has(e.args[2], X) : _isinteger(e.args[2]))
+    isprod(e) && return all(_is_rational_in_x, bases(e)) &&
+        all(i -> has(bases(e)[i], X) ? _isinteger(exps(e)[i]) : !has(exps(e)[i], X), eachindex(bases(e)))
+    ispow(e) && return _is_rational_in_x(powbase(e)) && (!has(powbase(e), X) ? !has(powexp(e), X) : _isinteger(powexp(e)))
     !has(e, X)
 end
 
@@ -1002,9 +962,9 @@ end
 # negative at every real x, and its log complex. log(x - 1) is left as it is.
 FUNCS["RemoveContent"] = function (u, x)
     u = _s(u)
-    u.kind == SymJ.ADD && return _negative_ends(u) ? expand(-u) : u
-    u.kind == SymJ.MUL || return u
-    prod((a^e for (a, e) in zip(u.args, u.exps) if has(a, X) || has(e, X)); init = SymJ.ONE)
+    issum(u) && return _negative_ends(u) ? expand(-u) : u
+    isprod(u) || return u
+    prod((a^e for (a, e) in factorpairs(u) if has(a, X) || has(e, X)); init = SymJ.ONE)
 end
 function _negative_ends(u::Sym)
     cs = _coeffs(u, X)
@@ -1022,7 +982,7 @@ FUNCS["Rt"] = (u, n) -> _s(u)^(1 / _s(n))
 function _intpart(u)
     u = _s(u)
     _isrational(u) && return Sym(trunc(Int, _rat(u)))
-    u.kind == SymJ.ADD && return sum(_intpart(Sym(c) * a) for (a, c) in zip(u.args, u.coefs); init = _intpart(Sym(u.num)))
+    issum(u) && return sum(_intpart(Sym(c) * a) for (a, c) in termpairs(u); init = _intpart(Sym(constterm(u))))
     SymJ.ZERO
 end
 @osrfunc IntPart(u) = _intpart(u)
@@ -1069,31 +1029,31 @@ FUNCS["Denom"] = FUNCS["Denominator"]
 # splitting a product). Its RationalFunctionExponents case is left out.
 function _easyd(u, x)
     u isa Sym || return true
-    (u.kind in (SymJ.SYMBOL, SymJ.NUMBER) || _free(u, x)) && return true
+    (issym(u) || isnum(u) || _free(u, x)) && return true
     FUNCS["BinomialQ"](u, x) && return true
-    if u.kind == SymJ.MUL
+    if isprod(u)
         # (EasyDQ[u_.*x_^m_., x] is EasyDQ[u, x]: a power of x aside)
         nf = filter(f -> !_free(f, x) && !_xpower(f, x), _factors(u))
         isempty(nf) && return true
         length(nf) == 1 && return _easyd(only(nf), x)
         # a product of powers of linears
-        return all(f -> (f.kind == SymJ.POW ? FUNCS["LinearQ"](f.args[1], x) && _free(f.args[2], x) : FUNCS["LinearQ"](f, x)), nf)
-    elseif u.kind == SymJ.ADD
+        return all(f -> (ispow(f) ? FUNCS["LinearQ"](powbase(f), x) && _free(powexp(f), x) : FUNCS["LinearQ"](f, x)), nf)
+    elseif issum(u)
         return all(t -> _easyd(t, x), _terms(u))
-    elseif u.kind == SymJ.POW
-        b, e = u.args
+    elseif ispow(u)
+        b, e = base_exp(u)
         _free(b, x) && return _easyd(e, x)
         _free(e, x) && return _easyd(b, x)
         return false
-    elseif u.kind == SymJ.FN
-        length(u.args) == 1 && return _easyd(u.args[1], x)
-        length(u.args) == 2 || return false
-        _free(u.args[1], x) && return _easyd(u.args[2], x)
-        _free(u.args[2], x) && return _easyd(u.args[1], x)
+    elseif isfn(u)
+        length(fnargs(u)) == 1 && return _easyd(fnarg(u), x)
+        length(fnargs(u)) == 2 || return false
+        _free(fnargs(u)[1], x) && return _easyd(fnargs(u)[2], x)
+        _free(fnargs(u)[2], x) && return _easyd(fnargs(u)[1], x)
     end
     false
 end
-_xpower(f, x) = isequal(f, x) || (f.kind == SymJ.POW && isequal(f.args[1], x) && _free(f.args[2], x))
+_xpower(f, x) = isequal(f, x) || (ispow(f) && isequal(powbase(f), x) && _free(powexp(f), x))
 FUNCS["EasyDQ"] = (u, x) -> _easyd(_s(u), _s(x))
 
 # q is (numerically) not free of x: its values at two points differ. A quick test before
@@ -1145,28 +1105,28 @@ function _function_of_log(u::Sym)
     function rec(e)
         (e isa Sym && has(e, X)) || return e
         isequal(e, X) && throw(_NotLog())
-        if e.kind == SymJ.FN
-            e.name in (:Int, :D) && throw(_NotLog())
-            if e.name === :log && length(e.args) == 1
-                a = e.args[1]
+        if isfn(e)
+            fnname(e) in (:Int, :D) && throw(_NotLog())
+            if fnname(e) === :log && length(fnargs(e)) == 1
+                a = fnarg(e)
                 m = FUNCS["NonfreeFactors"](a, X)
-                if isequal(m, X) || (m.kind == SymJ.POW && isequal(m.args[1], X) && !has(m.args[2], X))
+                if isequal(m, X) || (ispow(m) && isequal(powbase(m), X) && !has(powexp(m), X))
                     v[] === nothing ? (v[] = a) : (isequal(v[], a) || throw(_NotLog()))
                     return T
                 end
             end
         end
-        isempty(e.args) && throw(_NotLog())
-        SymJ._rw_parts(rec, e)
+        isatom(e) && throw(_NotLog())
+        mapparts(rec, e)
     end
     f = try rec(u) catch err; err isa _NotLog ? (return false) : rethrow() end
     v[] === nothing && return false
     m = FUNCS["NonfreeFactors"](v[], X)
-    Any[subs(f, T => X), v[], isequal(m, X) ? SymJ.ONE : m.args[2]]
+    Any[subs(f, T => X), v[], isequal(m, X) ? SymJ.ONE : powexp(m)]
 end
 FUNCS["FunctionOfLog"] = (u, x) -> _function_of_log(_s(u))
 # HasLogQ[u, x]: u has a log of something in x (ours: 3.5 #44's quick test)
-_has_log(u) = u isa Sym && ((u.kind == SymJ.FN && u.name === :log && has(u, X)) || any(_has_log, u.args) || any(_has_log, u.exps))
+_has_log(u) = u isa Sym && ((isfn(u, :log) && has(u, X)) || anychild(_has_log, u))
 FUNCS["HasLogQ"] = (u, x) -> _has_log(_s(u))
 
 # RUBI's ExpandIntegrand[u (a + b F^v)^m (c + d F^v)^n, x], m and n integers, n < 0:
@@ -1180,37 +1140,34 @@ function _expand_exp_linear(u::Sym)
     pows = Sym[]
     _x_exponent_powers!(pows, u)
     isempty(pows) && return nothing
-    F, v = pows[1].args
+    F, v = base_exp(pows[1])
     y = Sym(:𝓎)
     w = u
     for p in unique(pows)
-        k = expand(p.args[2] / v)
-        (isequal(p.args[1], F) && _isinteger(k)) || return nothing
+        k = expand(powexp(p) / v)
+        (isequal(powbase(p), F) && _isinteger(k)) || return nothing
         w = subs(w, p => y^k)
     end
     has(subs(w, y => Sym(:𝓏)), X) || return nothing   # x also outside the powers of F
     w = SymJ.together(w)
     _, d = SymJ.numer_denom(w)
     has(d, y) || return nothing
-    for (f, _) in _factor_list(SymJ.factor(d))
+    for (f, _) in allfactorpairs(SymJ.factor(d))
         has(f, y) && !(FUNCS["PolyQ"](f, y) && FUNCS["Exponent"](f, y) == 1) && return nothing
     end
     r = try SymJ.apart(w, y) catch; return nothing end
-    r.kind == SymJ.ADD || return nothing
+    issum(r) || return nothing
     subs(r, y => F^v)
 end
 # the powers F^e of u with F free of x and x in e
 function _x_exponent_powers!(out, u::Sym)
-    if u.kind == SymJ.POW && _free(u.args[1], X) && has(u.args[2], X)
+    if ispow(u) && _free(powbase(u), X) && has(powexp(u), X)
         push!(out, u)
-    elseif u.kind == SymJ.MUL
-        for (b, k) in zip(u.args, u.exps)
+    elseif isprod(u)
+        for (b, k) in factorpairs(u)
             _free(b, X) && has(k, X) && push!(out, b^k)
         end
     end
-    foreach(a -> _x_exponent_powers!(out, a), u.args)
+    foreach(a -> _x_exponent_powers!(out, a), subexprs(u))
     out
 end
-# the factors of a product with their exponents
-_factor_list(e::Sym) = e.kind == SymJ.MUL ? collect(zip(e.args, e.exps)) :
-    e.kind == SymJ.POW ? [(e.args[1], e.args[2])] : [(e, SymJ.ONE)]

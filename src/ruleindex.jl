@@ -1,4 +1,4 @@
-# An index of the rules by the function heads their patterns need, so that _int tries only
+# An index of the rules by the function heads their patterns need, so that the driver tries only
 # the rules that can match. A typical integrand is matched against ~6,500 of the 7,300
 # rules' patterns (SymJ's _quickfail passes ~90% of them), of which ~120 match: about half
 # of integration time went to the failed matches. (This is the idea of e-matching's
@@ -29,11 +29,11 @@ end
 const _INERT_TRIG = ("sin", "cos", "tan", "cot", "sec", "csc")
 _has_inert(p) = p isa AbstractVector && !isempty(p) &&
     ((p[1] isa AbstractString && p[1] in _INERT_TRIG) || any(_has_inert, @view p[2:end]))
-_inert_pattern(r) = (p = r.pattern; p isa AbstractVector && length(p) >= 2 && _has_inert(p[2]))
+_inert_pattern(r) = _has_inert(r.osr)
 
 const _PNodeT = SymJ._PNode
-_pnode_heads!(out::Set{Symbol}, s::Sym) = (s.kind == SymJ.FN && push!(out, s.name);
-    foreach(a -> _pnode_heads!(out, a), s.args); foreach(a -> _pnode_heads!(out, a), s.exps); out)
+_pnode_heads!(out::Set{Symbol}, s::Sym) = (isfn(s) && push!(out, fnname(s));
+    eachchild(a -> _pnode_heads!(out, a), s); out)
 
 # the function names a pattern node can match only in a subject that has them
 function _needed_heads!(out::Set{Symbol}, p::_PNodeT)
@@ -61,7 +61,7 @@ _optional_term(q::_PNodeT) = q.kind == SymJ._P_MUL && length(SymJ._slotnames!(Se
     any(sl -> sl.flavor == SymJ._SL_DEF, q.slots)
 
 function RuleIndex(rules::AbstractVector)
-    hs = [_needed_heads!(Set{Symbol}(), r.rule.lhs.node) for r in rules]
+    hs = [_needed_heads!(Set{Symbol}(), r.pattern.node) for r in rules]
     names = sort!(collect(union(Set{Symbol}(), hs...)))
     # more distinct functions than bits: the rarest ones are left out of the masks (a rule
     # needing only those is then always tried)
@@ -78,12 +78,12 @@ end
 # the bits of the functions in u
 function _head_mask(u::Sym, bits::Dict{Symbol,Int})
     m = UInt128(0)
-    if u.kind == SymJ.FN
-        b = get(bits, u.name, -1)
+    if isfn(u)
+        b = get(bits, fnname(u), -1)
         b >= 0 && (m |= UInt128(1) << b)
     end
-    for a in u.args; m |= _head_mask(a, bits); end
-    for a in u.exps; m |= _head_mask(a, bits); end
+    for a in subexprs(u); m |= _head_mask(a, bits); end
+    for a in exps(u); m |= _head_mask(a, bits); end
     m
 end
 _may_match(ix::RuleIndex, i::Int, m::UInt128) = ix.masks[i] & ~m == 0
@@ -101,10 +101,8 @@ const _FREE_PREDS = ("FreeQ",)
 const _NUMBER_PREDS = ("IntegerQ", "IntegersQ", "RationalQ", "FractionQ", "IGtQ", "ILtQ", "IGeQ", "ILeQ")
 const _POLY_PREDS = ("PolyQ", "PolynomialQ", "LinearQ", "QuadraticQ")
 function _algebraic_rule(r)
-    p = r.pattern
-    (p isa AbstractVector && length(p) == 3 && p[1] == "Int") || return false
     free, poly = Set{String}(), Set{String}()
-    cs = r.constraints isa AbstractVector ? Any[r.constraints...] : Any[]
+    cs = r.guards isa AbstractVector ? Any[r.guards...] : Any[]
     while !isempty(cs)
         c = popfirst!(cs)
         (c isa AbstractVector && !isempty(c)) || continue
@@ -122,7 +120,7 @@ function _algebraic_rule(r)
             foreach(n -> n isa AbstractString && push!(poly, n), args(c[2]))
         end
     end
-    _algebraic_pattern(p[2], false, free, poly)
+    _algebraic_pattern(r.osr, false, free, poly)
 end
 function _algebraic_pattern(p, inexp::Bool, free, poly)
     p isa Number && return true
@@ -146,8 +144,8 @@ function _algebraic_pattern(p, inexp::Bool, free, poly)
 end
 # u has a power with x in its exponent or a function of x
 _transcendental(u::Sym) =
-    (u.kind == SymJ.FN && has(u, X)) || (u.kind == SymJ.POW && has(u.args[2], X)) ||
-    any(e -> has(e, X), u.exps) || any(_transcendental, u.args)
+    (isfn(u) && has(u, X)) || (ispow(u) && has(powexp(u), X)) ||
+    any(e -> has(e, X), exps(u)) || any(_transcendental, subexprs(u))
 
 # Int[k1 k2 … kn] with each k a sum, a function, or a power of one with a slot or number
 # for exponent: each k matches one factor of the integrand, so the pattern matches a
@@ -159,10 +157,9 @@ _transcendental(u::Sym) =
 # terms at every level of a pattern; this check is kept because it skips the rule
 # without calling its matcher (trig problems ~15% slower without it).
 function _max_factors(r)
-    p = r.pattern
-    (p isa AbstractVector && length(p) == 3 && p[1] == "Int" && p[2] isa AbstractVector &&
-        !isempty(p[2]) && p[2][1] == "Multiply") || return typemax(Int)
-    kids = @view p[2][2:end]
+    p = r.osr
+    (p isa AbstractVector && !isempty(p) && p[1] == "Multiply") || return typemax(Int)
+    kids = @view p[2:end]
     all(_one_factor, kids) || return typemax(Int)
     length(kids)
 end
@@ -170,15 +167,12 @@ _one_factor(k) = _one_factor_base(k) ||
     (k isa AbstractVector && length(k) == 3 && k[1] == "Power" && _one_factor_base(k[2]) && (k[3] isa AbstractString || k[3] isa Number)) ||
     (k isa AbstractVector && length(k) == 2 && k[1] == "Sqrt" && _one_factor_base(k[2]))
 _one_factor_base(k) = k isa AbstractVector && !isempty(k) && k[1] isa AbstractString && !(k[1] in ("Multiply", "Power", "Sqrt"))
-_nfactors(u::Sym) = u.kind == SymJ.MUL ? length(u.args) : 1
+_nfactors(u::Sym) = isprod(u) ? length(bases(u)) : 1
 
-# for testing the index: when set, _int also matches the rules the index skips, and counts
-# (in INDEX_MISSES) those whose pattern matched after all
-const INDEX_CHECK = Ref(false)
-const INDEX_MISSES = Threads.Atomic{Int}(0)
+# for testing the index: the pattern of rule r matches u
 function _pattern_matches(r, u::Sym)
-    SymJ._quickfail(r.rule.lhs.node, u) && return false
+    SymJ._quickfail(r.pattern.node, u) && return false
     found = Ref(false)
-    SymJ._pm(r.rule.lhs.node, u, SymJ._Binds(), SymJ._gdone(B -> (found[] = true; true)))
+    SymJ._pm(r.pattern.node, u, SymJ._Binds(), SymJ._gdone(B -> (found[] = true; true)))
     found[]
 end

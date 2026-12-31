@@ -18,12 +18,12 @@ end
 # RationalFunctionExponents[u, x]: (the degree of u's numerator, of its denominator)
 function _rational_function_exponents(u::Sym, x::Sym)
     FUNCS["PolynomialQ"](u, x) && return (Int(_rat(FUNCS["Expon"](u, x))), 0)
-    if u.kind == SymJ.POW && _isinteger(u.args[2])
-        k = Int(_rat(u.args[2]))
-        n, d = _rational_function_exponents(u.args[1], x)
+    if ispow(u) && _isinteger(powexp(u))
+        k = Int(_rat(powexp(u)))
+        n, d = _rational_function_exponents(powbase(u), x)
         return k > 0 ? (k * n, k * d) : (-k * d, -k * n)
     end
-    if u.kind == SymJ.MUL
+    if isprod(u)
         n, d = 0, 0
         for f in _factors(u)
             a, b = _rational_function_exponents(f, x)
@@ -31,9 +31,9 @@ function _rational_function_exponents(u::Sym, x::Sym)
         end
         return (n, d)
     end
-    if u.kind == SymJ.ADD
+    if issum(u)
         v = cancel(u)
-        v.kind == SymJ.ADD || return _rational_function_exponents(v, x)
+        issum(v) || return _rational_function_exponents(v, x)
         ts = _terms(u)
         n, d = _rational_function_exponents(ts[1], x)
         for t in ts[2:end]

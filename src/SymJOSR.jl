@@ -21,6 +21,7 @@ using SymJ
 using SymJ: Sym, subs
 import CodecZlib, Downloads, JSON, Random, Scratch, Tar
 
+include("access.jl")
 include("fetch.jl")
 include("errata.jl")
 include("osr.jl")
@@ -42,6 +43,7 @@ include("euler.jl")
 include("trigreduce.jl")
 include("specialfunctions.jl")
 include("ruleindex.jl")
+include("kernel.jl")
 include("integration.jl")
 include("testsuite.jl")
 include("precompile.jl")

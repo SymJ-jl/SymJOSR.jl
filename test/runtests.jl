@@ -6,6 +6,17 @@ using Test
 
 const S = SymJOSR
 @syms x a b c d m
+const OSR = S.OSR
+# an evaluation context with these slots bound
+ctx(env) = OSR.Ctx(S.KERNEL, env, nothing, 0, false)
+# rule r applied to u, as in an integration: its result, or nothing
+function applyrule(r, u, R = S.load_rules(); timeout = 60.0)
+    st = OSR.State(R.base, time() + timeout)
+    OSR.with_state(S.KERNEL, st) do
+        OSR.foreachmatch(b -> OSR._apply(st, r, b, 0), S.KERNEL, r.pattern, u)
+    end
+end
+unknown(n) = OSR.unknown!(Set{String}(), S.KERNEL, n, Set(["a"]))
 
 # d/dx F == f, numerically (as the test problems are checked: repeatable points, away
 # from singularities such as a d = b c)
@@ -45,6 +56,27 @@ end
     @test F["EqQ"]((a^2 - b^2) / (a - b), a + b) && !F["EqQ"](b * c - a * d, 0)
 end
 
+@testset "the parts of an expression" begin
+    X = S.X
+    kinds = (S.isnum, S.issym, S.issum, S.isprod, S.ispow, S.isfn)
+    for (u, k) in (Sym(3) => S.isnum, X => S.issym, a + X => S.issum, 3X^2 => S.isprod, a / b => S.isprod,
+                   X^2 => S.ispow, sqrt(X) => S.ispow, exp(X) => S.ispow, 1 / X => S.ispow, sin(X) => S.isfn)
+        @test [f(u) for f in kinds] == [f === k for f in kinds]
+    end
+    @test S.isleaf(Sym(pi)) && S.isleaf(X) && S.isleaf(Sym(3)) && !S.isleaf(sin(X))
+    @test S.base_exp(X^a) == (X, a) && S.base_exp(1 / X) == (X, -1) && S.base_exp(a + X) == (a + X, 1)
+    @test S.isfn(sin(X), :sin) && S.isfn1(sin(X), (:sin, :cos)) && S.isfn1(sin(X), Dict(:sin => 1))
+    @test !S.isfn(sin(X), :cos) && !S.isfn(X, :sin)
+    @test S.fnname(sin(X)) === :sin && S.fnarg(sin(X)) == X
+    u, v = 3a^2 * b / X, 2a - 5X + 7
+    @test Sym(S.coef(u)) * prod(p^e for (p, e) in S.factorpairs(u)) == u
+    @test Set(S.allfactorpairs(u)) == Set([(a, Sym(2)), (b, Sym(1)), (X, Sym(-1))])
+    @test S.allfactorpairs(X^2) == [(X, Sym(2))] && S.allfactorpairs(v) == [(v, Sym(1))]
+    @test Sym(S.constterm(v)) + sum(Sym(k) * t for (t, k) in S.termpairs(v)) == v
+    @test S.anychild(==(a), X^a) && !S.anychild(==(b), X^a) && S.allchild(S.issym, X^a)
+    @test S.mapparts(p -> p == X ? b : p, a + X) == a + b
+end
+
 @testset "structural predicates" begin
     F = S.FUNCS
     X = S.X
@@ -72,11 +104,11 @@ end
     # MatchQ[u, Condition[pattern, test]] in constraints: some match passes the test,
     # with its bindings and the rule's (Not[MatchQ[Pq, x^m. u. /; IntegerQ[m]]])
     spec = Any["Condition", Any["Multiply", Any["Power", "x", "m."], "u."], Any["IntegerQ", "m"]]
-    mq(u) = S.SPECIAL["MatchQ"](Any["Pq", spec], S.Ctx(Dict{Symbol,Any}(:Pq => u), 0))
+    mq(u) = OSR.SPECIAL["MatchQ"](Any["Pq", spec], ctx(Dict{Symbol,Any}(:Pq => u)))
     @test mq(X^2 * (1 + X)) && mq(3X^5) && !mq(1 + X) && !mq(sqrt(X) * (1 + X))
     spec2 = Any["Condition", Any["Power", "x", "n_"], Any["EqQ", "n", "k"]]
-    @test S.SPECIAL["MatchQ"](Any["v", spec2], S.Ctx(Dict{Symbol,Any}(:v => X^3, :k => Sym(3)), 0))
-    @test !S.SPECIAL["MatchQ"](Any["v", spec2], S.Ctx(Dict{Symbol,Any}(:v => X^3, :k => Sym(2)), 0))
+    @test OSR.SPECIAL["MatchQ"](Any["v", spec2], ctx(Dict{Symbol,Any}(:v => X^3, :k => Sym(3))))
+    @test !OSR.SPECIAL["MatchQ"](Any["v", spec2], ctx(Dict{Symbol,Any}(:v => X^3, :k => Sym(2))))
     # SubstFor, FunctionOfQ (FunctionOfExpnQ) for v that is not a trig function
     @test F["SubstFor"](X^2, 3 + a * X^2 + c * X^4, X) == 3 + a * X + c * X^2
     @test F["SubstFor"](a + b * X, X, X) == (X - a) / b
@@ -100,27 +132,27 @@ end
 # the rules come from SYMJOSR_INTEGRATION_DIR or a download
 @testset "With and Condition" begin
     # With[{v = e, …}, body]: the values see the rule's names, all at once
-    c = S.Ctx(Dict{Symbol,Any}(:a => Sym(2)), 0)
+    c = ctx(Dict{Symbol,Any}(:a => Sym(2)))
     L(bs...) = Any["List", (Any["Set", n, e] for (n, e) in bs)...]
-    @test S.ev(Any["With", L("b" => Any["Multiply", "a", 3]), Any["Add", "a", "b"]], c) == 8
-    @test S.ev(Any["With", L("a" => 5, "b" => "a"), "b"], c) == 2
-    @test S.ev(Any["With", L("b" => 3), Any["With", L("d" => "b"), "d"]], c) == 3
+    @test OSR.ev(Any["With", L("b" => Any["Multiply", "a", 3]), Any["Add", "a", "b"]], c) == 8
+    @test OSR.ev(Any["With", L("a" => 5, "b" => "a"), "b"], c) == 2
+    @test OSR.ev(Any["With", L("b" => 3), Any["With", L("d" => "b"), "d"]], c) == 3
     # Condition[value, test]: the rule fails when the test does not hold
-    @test S.ev(Any["Condition", 1, Any["EqQ", "a", 2]], c) == 1
-    @test S.ev(Any["Condition", 1, Any["EqQ", "a", 3]], c) === S.RULE_FAILED
-    @test S.ev(Any["With", L("b" => 3), Any["Condition", "b", Any["EqQ", "a", 3]]], c) === S.RULE_FAILED
+    @test OSR.ev(Any["Condition", 1, Any["EqQ", "a", 2]], c) == 1
+    @test OSR.ev(Any["Condition", 1, Any["EqQ", "a", 3]], c) === OSR.RuleFailed()
+    @test OSR.ev(Any["With", L("b" => 3), Any["Condition", "b", Any["EqQ", "a", 3]]], c) === OSR.RuleFailed()
     # the locals are known names in the body; a Module local without a value is not
-    @test isempty(S._unknown!(Set{String}(), Any["With", L("v" => "a"), "v"], Set(["a"])))
-    @test !isempty(S._unknown!(Set{String}(), Any["With", L("v" => "a"), "w"], Set(["a"])))
-    @test !isempty(S._unknown!(Set{String}(), Any["With", Any["List", "v"], "v"], Set(["a"])))
+    @test isempty(unknown(Any["With", L("v" => "a"), "v"]))
+    @test !isempty(unknown(Any["With", L("v" => "a"), "w"]))
+    @test !isempty(unknown(Any["With", Any["List", "v"], "v"]))
     # Module: a local without a value is a new symbol; Set and CompoundExpression in its
     # body; Sum over a local
-    @test isempty(S._unknown!(Set{String}(), Any["Module", Any["List", "v"], "v"], Set(["a"])))
-    v = S.ev(Any["Module", Any["List", "v"], "v"], c)
-    @test v isa Sym && v.kind == SymJ.SYMBOL && !isequal(v, S.ev(Any["Module", Any["List", "v"], "v"], c))
-    @test S.ev(Any["Module", Any["List", "u"], Any["CompoundExpression", Any["Set", "u", Any["Add", "a", 1]], Any["Multiply", "u", "u"]]], c) == 9
-    @test S.ev(Any["Module", Any["List", "k"], Any["Sum", Any["Power", "k", 2], Any["List", "k", 1, "a"]]], c) == 5
-    @test isempty(S._unknown!(Set{String}(), Any["Sum", "k", Any["List", "k", 0, "a"]], Set(["a"])))
+    @test isempty(unknown(Any["Module", Any["List", "v"], "v"]))
+    v = OSR.ev(Any["Module", Any["List", "v"], "v"], c)
+    @test v isa Sym && v.kind == SymJ.SYMBOL && !isequal(v, OSR.ev(Any["Module", Any["List", "v"], "v"], c))
+    @test OSR.ev(Any["Module", Any["List", "u"], Any["CompoundExpression", Any["Set", "u", Any["Add", "a", 1]], Any["Multiply", "u", "u"]]], c) == 9
+    @test OSR.ev(Any["Module", Any["List", "k"], Any["Sum", Any["Power", "k", 2], Any["List", "k", 1, "a"]]], c) == 5
+    @test isempty(unknown(Any["Sum", "k", Any["List", "k", 0, "a"]]))
     F = S.FUNCS
     X = S.X
     @test isequal(F["ReplaceAll"](X^2 + a, X => X - b), (X - b)^2 + a)
@@ -605,10 +637,10 @@ end
         S._DEADLINE[] = old
     end
     # a nested call keeps the outer deadline; the state is restored after a call
-    Base.ScopedValues.with(S._CALL => S._new_call(R, nothing, -1)) do
+    OSR.with_state(S.KERNEL, OSR.State(R.base, time() - 1)) do
         @test S.integrate(x^2, x; rules = R) === nothing
     end
-    @test S._state() === S._NO_CALL && S._state().deadline == Inf && isempty(S._NO_CALL.stack)
+    @test S._state() === nothing
     # calls on other tasks are independent: one timing out does not stop the other
     t1 = Threads.@spawn S.integrate(sqrt(tan(x)), x; rules = R, timeout = 1e-3)
     t2 = Threads.@spawn S.integrate(x * cos(x), x; rules = R)
@@ -630,7 +662,7 @@ end
 @testset "rule index" begin
     R = S.load_rules()
     X = S.X
-    ix = R.index
+    ix = R.base.index
     @test length(ix.masks) == length(R.rules) && haskey(ix.bits, :sin) && haskey(ix.bits, :asech)
     # the index never skips a rule whose pattern matches
     for u in (sin(X)^3, X^2 * exp(X), asech(a * X) / X, sqrt(1 + X^2), (a + b * X)^m * (c + d * X)^m,
@@ -640,13 +672,6 @@ end
     end
     # and skips most rules for an algebraic integrand (none of the trig, log, inverse … rules)
     @test count(i -> S._may_match(ix, i, S._head_mask(X^2 + 1, ix.bits)), eachindex(R.rules)) < length(R.rules) / 2
-    # a check mode that tries the skipped rules too (finds none that match)
-    S.INDEX_CHECK[] = true
-    try
-        @test S.integrate(x * sin(x)^2, x; rules = R) !== nothing && S.INDEX_MISSES[] == 0
-    finally
-        S.INDEX_CHECK[] = false
-    end
 end
 
 @testset "LinearQ, QuadraticQ of a list" begin
@@ -656,8 +681,8 @@ end
     @test qq(Any[a + b * X^2, c + d * X + X^2], X) && !qq(Any[a + b * X^2, c + d * X], X)
     @test lq(a + b * X, X) && !lq(a, X) && qq(X^2, X) && !qq(X, X)
     # as a rule's constraint, with the list built by OSR's List
-    c1 = S.Ctx(Dict{Symbol,Any}(:u => a + b * X, :v => c + d * X), 0)
-    @test S.ev(Any["LinearQ", Any["List", "u", "v"], "x"], c1) === true
+    c1 = ctx(Dict{Symbol,Any}(:u => a + b * X, :v => c + d * X))
+    @test OSR.ev(Any["LinearQ", Any["List", "u", "v"], "x"], c1) === true
 end
 
 @testset "SymJ's time limit" begin
@@ -682,14 +707,14 @@ end
 
 @testset "EqQ, SameQ of functions" begin
     for (F, yes, no) in ((sin, "Sin", "Cos"), (cot, "cot", "Tan"), (asinh, "Asinh", "Asin"))
-        c1 = S.Ctx(Dict{Symbol,Any}(:F => F), 0)
-        @test S.ev(Any["EqQ", "F", yes], c1) === true && S.ev(Any["EqQ", "F", no], c1) === false
-        @test S.ev(Any["SameQ", "F", yes], c1) === true && S.ev(Any["UnsameQ", "F", no], c1) === true
-        @test S.ev(Any["NeQ", "F", no], c1) === true
-        @test S.ev(Any["Or", Any["EqQ", "F", no], Any["EqQ", "F", yes]], c1) === true
+        c1 = ctx(Dict{Symbol,Any}(:F => F))
+        @test OSR.ev(Any["EqQ", "F", yes], c1) === true && OSR.ev(Any["EqQ", "F", no], c1) === false
+        @test OSR.ev(Any["SameQ", "F", yes], c1) === true && OSR.ev(Any["UnsameQ", "F", no], c1) === true
+        @test OSR.ev(Any["NeQ", "F", no], c1) === true
+        @test OSR.ev(Any["Or", Any["EqQ", "F", no], Any["EqQ", "F", yes]], c1) === true
     end
-    c1 = S.Ctx(Dict{Symbol,Any}(:F => sin, :u => sin(x)), 0)
-    @test S.ev(Any["EqQ", "F", "u"], c1) === false       # a function is not an expression
+    c1 = ctx(Dict{Symbol,Any}(:F => sin, :u => sin(x)))
+    @test OSR.ev(Any["EqQ", "F", "u"], c1) === false       # a function is not an expression
     @test S.FUNCS["EqQ"](sin(x), sin(x)) && !S.FUNCS["EqQ"](sin(x), cos(x))
 end
 
@@ -726,11 +751,11 @@ end
 
 @testset "Expon, with Min" begin
     X = S.X
-    c(u) = S.Ctx(Dict{Symbol,Any}(:u => u), 0)
-    @test isequal(S.ev(Any["Expon", "u", "x"], c(X^3 + X^2)), Sym(3))
-    @test isequal(S.ev(Any["Expon", "u", "x", "Min"], c(X^3 + X^2)), Sym(2))
-    @test isequal(S.ev(Any["Expon", "u", "x", "Min"], c(a * X^4 + X + 1)), Sym(0))
-    @test isequal(S.ev(Any["Expon", "u", "x", "Max"], c(a * X^4 + X)), Sym(4))
+    c(u) = ctx(Dict{Symbol,Any}(:u => u))
+    @test isequal(OSR.ev(Any["Expon", "u", "x"], c(X^3 + X^2)), Sym(3))
+    @test isequal(OSR.ev(Any["Expon", "u", "x", "Min"], c(X^3 + X^2)), Sym(2))
+    @test isequal(OSR.ev(Any["Expon", "u", "x", "Min"], c(a * X^4 + X + 1)), Sym(0))
+    @test isequal(OSR.ev(Any["Expon", "u", "x", "Max"], c(a * X^4 + X)), Sym(4))
 end
 
 @testset "ExpandIntegrand: rational factors in partial fractions" begin
@@ -786,10 +811,17 @@ end
     X = S.X
     @syms e n
     D = c * X^(2n) + a
-    # the same integrand times a constant (inside a power too) has the same key
+    # the same integrand times a constant (inside a power too) is recognized
+    fp(u) = OSR.fingerprint(S.KERNEL, S._s(u), X)
+    @test OSR._alike(fp((2e^2 * X^n + 2d * e)^2 / D), fp((e * X^n + d)^2 / D))
+    @test OSR._alike(fp((8d * e^3 * X^n + 4e^4 * X^(2n) + 4d^2 * e^2) / D), fp((2d * e * X^n + e^2 * X^(2n) + d^2) / D))
+    @test !OSR._alike(fp((X + 1)^2), fp((X + 2)^2)) && !OSR._alike(fp((X + 2)^2), fp((X + 1)^2))
+    # ... and has the same key, which the driver compares too (cycle_key): 6.3.1 #62's
+    # 1/(c + d x)^2 -> 1/(2 d^2 x + 2 c d)^2 -> 1/(8 d^4 x + 8 c d^3)^2 -> ... is cut at once
     @test isequal(S._cycle_key((2e^2 * X^n + 2d * e)^2 / D), S._cycle_key((e * X^n + d)^2 / D))
     @test isequal(S._cycle_key((8d * e^3 * X^n + 4e^4 * X^(2n) + 4d^2 * e^2) / D), S._cycle_key((2d * e * X^n + e^2 * X^(2n) + d^2) / D))
     @test !isequal(S._cycle_key((X + 1)^2), S._cycle_key((X + 2)^2))
+    @test isequal(OSR.cycle_key(S.KERNEL, S._s(tanh(e + n * X) / (2d^2 * X + 2c * d)^2)), OSR.cycle_key(S.KERNEL, S._s(tanh(e + n * X) / (d * X + c)^2)))
     # taking a constant out of a sum is progress, not a cycle (4.2.2.3 #1)
     @syms y
     @test S.integrate(1 / (c * sin(y) - c), y) !== nothing
@@ -798,34 +830,30 @@ end
 @testset "integrands remembered within an integration" begin
     X = S.X
     R = S.load_rules()
-    st = S.CallState(R, nothing, Inf)
-    Base.ScopedValues.with(S._CALL => st) do
-        @test S._has_int(S._int(X^X, 0))              # no rule integrates it
-        @test X^X in st.failed
-        r = S._int(X * sin(X), 0)
+    st = OSR.State(R.base, Inf)
+    OSR.with_state(S.KERNEL, st) do
+        @test OSR.int(st, X^X, 0) === nothing         # no rule integrates it
+        @test haskey(st.done, X^X)
+        r = OSR.int(st, X * sin(X), 0)
         @test isequal(st.done[X * sin(X)], r)
-        @test isequal(S._int(X * sin(X), 0), r)
-        @test S._has_int(S._int(X^X, 0))
+        @test isequal(OSR.int(st, X * sin(X), 0), r)
+        @test OSR.int(st, X^X, 0) === nothing
     end
-    @test isempty(st.stack) && st.cycle_low == typemax(Int)
+    @test isempty(st.stack) && isempty(st.prints) && st.low == typemax(Int)
     # a failure cut by a cycle back to an integrand above it is not remembered
-    st = S.CallState(R, nothing, Inf)
-    Base.ScopedValues.with(S._CALL => st) do
-        push!(st.stack, X^X); push!(st.keys, X^X)
-        @test_throws S.Cycle S._int(X^X, 1)
-        @test st.cycle_low == 1
+    st = OSR.State(R.base, Inf)
+    OSR.with_state(S.KERNEL, st) do
+        push!(st.stack, X^X); push!(st.prints, nothing)
+        @test OSR.int(st, X^X, 1) === nothing && st.cycled && !haskey(st.done, X^X)
+        @test st.low == 1
     end
-    # with a trace, answers are not reused (each step is recorded)
-    st = S.CallState(R, S.OSRRule[], Inf)
-    Base.ScopedValues.with(() -> S._int(X * sin(X), 0), S._CALL => st)
-    @test isempty(st.done) && !isempty(st.trace)
 end
 
 @testset "EqQ between plain slots: one slot in the pattern" begin
     X = S.X
     R = S.load_rules()
     r16 = only(filter(r -> occursin("9.3-", r.file) && r.id == 16, R.rules))
-    @test S._slot_aliases(r16.pattern[2], r16.constraints) == Dict("w" => "v", "y" => "v", "z" => "v")
+    @test S._slot_aliases(r16.osr, r16.guards) == Dict("w" => "v", "y" => "v", "z" => "v")
     # optional or typed slots are left alone
     @test isempty(S._slot_aliases(Any["Multiply", "u_.", "v_"], Any[Any["EqQ", "u", "v"]]))
     @test isempty(S._slot_aliases(Any["Multiply", "m_integer", "n_"], Any[Any["EqQ", "m", "n"]]))
@@ -836,18 +864,15 @@ end
 end
 
 @testset "With: Simplify[e] tested numerically against FreeQ first" begin
-    @test S._freeq_locals(Any["Condition", "v", Any["FreeQ", "c", "x"]]) == ["c"]
-    @test S._freeq_locals(Any["Condition", "v", Any["And", Any["FreeQ", "c", "x"], Any["NeQ", "a", 0]]]) == ["c"]
-    @test isempty(S._freeq_locals(Any["Int", "v", "x"]))
+    @test OSR._freeq_locals(Any["Condition", "v", Any["FreeQ", "c", "x"]]) == ["c"]
+    @test OSR._freeq_locals(Any["Condition", "v", Any["And", Any["FreeQ", "c", "x"], Any["NeQ", "a", 0]]]) == ["c"]
+    @test isempty(OSR._freeq_locals(Any["Int", "v", "x"]))
     X = S.X
     @syms a b
     R = S.load_rules()
     r26 = only(filter(r -> occursin("9.3-", r.file) && r.id == 26, R.rules))
-    st = S._new_call(R, nothing, 60.0)
     # 9.3 #26 does not apply here; it fails on the numeric test, without Simplify
-    Base.ScopedValues.with(S._CALL => st) do
-        @test r26.rule((a*b + a*b*sin(X))/(sqrt(a + b*sin(X))*sin(X)^(3//2))) === nothing
-    end
+    @test applyrule(r26, (a*b + a*b*sin(X))/(sqrt(a + b*sin(X))*sin(X)^(3//2))) === nothing
     # and still applies where c is free of x: Int[x (a + b x^2 x^2)^m] by v = w = x
     u = X^3 * (1 + X^4)^2
     r = S.integrate(u, X)
@@ -859,18 +884,15 @@ end
     R = S.load_rules()
     r9 = only(filter(r -> occursin("9.3-", r.file) && r.id == 9, R.rules))
     @syms a b
-    st = S._new_call(R, nothing, 60.0)
-    Base.ScopedValues.with(S._CALL => st) do
-        # 9.3 #9 (u y^m z^n with DerivativeDivides[y z, ...]) has no match here
-        @test r9.rule(sqrt(a + b*sin(X))*(a - 2b*sin(X))/sqrt(sin(X))) === nothing
-    end
+    # 9.3 #9 (u y^m z^n with DerivativeDivides[y z, ...]) has no match here
+    @test applyrule(r9, sqrt(a + b*sin(X))*(a - 2b*sin(X))/sqrt(sin(X))) === nothing
     # a With rule whose condition holds still applies (9.3 #8, u y^m with u = y')
     u = cos(X) * sin(X)^(1//3)
     r = S.integrate(u, X)
     @test r !== nothing && S._verify(r, u)
 end
 
-@testset "polynomials in x^k; gcd only of polynomial coefficients" begin
+@testset "polynomials in x^k" begin
     X = S.X
     @syms f g
     u = g^2 * X^4 + 2f * g * X^2 + f^2
@@ -891,7 +913,7 @@ end
 @testset "guards: coefficients remembered; PseudoBinomialPairQ stops early" begin
     X = S.X
     R = S.load_rules()
-    st = S.CallState(R, nothing, Inf)
+    st = S.CallState(OSR.State(R.base, Inf))
     u = 3X^2 + 2X + 1
     Base.ScopedValues.with(S._CALL => st) do
         cs = S._coeffs(u, X)
@@ -900,7 +922,6 @@ end
         @test S._coeffs(u, X) === cs                  # the same vector, not recomputed
         @test S._coeffs(sin(X), X) === nothing && haskey(st.coeffs, (sin(X), X))
     end
-    @test isempty(S._NO_CALL.coeffs)                  # nothing kept outside an integration
     @test isequal(S._coeffs(u, X), Sym[1, 2, 3])
     pq = S.FUNCS["PseudoBinomialPairQ"]
     @test pq(expand((1 + 2X)^3 + 5), expand((1 + 2X)^3 + 7), X)
@@ -946,10 +967,7 @@ end
     # 4.1.3.1 #29, (A + B sin)/((b sin)^(3/2) sqrt(c + d sin)), now matches (EllipticE)
     # (the first of two: the second is for sin(x) sqrt(b sin(x)), see _split_power_rule)
     r29 = first(filter(r -> occursin("4.1.3.1-", r.file) && r.id == 29, R.rules))
-    st = S._new_call(R, nothing, 60.0)
-    w = Base.ScopedValues.with(S._CALL => st) do
-        r29.rule((sin(X) + 1) / (sqrt(a + b * sin(X)) * sin(X)^(3//2)))
-    end
+    w = applyrule(r29, (sin(X) + 1) / (sqrt(a + b * sin(X)) * sin(X)^(3//2)))
     @test w !== nothing && occursin("EllipticE", string(w))
     # 9.2 #4, 1/(u_ v_), still matches (7.4.1 #181)
     u = 1 / (acoth(tanh(b * X + a))^3 * X)
@@ -1153,8 +1171,7 @@ end
     cs = [Sym(Symbol(:k, i)) for i in 1:13]
     u = cs[1] * sin(X)^2 + sum(cs[i] * X^i for i in 2:13) + sin(X)
     @test (@elapsed @test isequal(TS(u), u)) < 20
-    st = S._new_call(S.load_rules(), nothing, -1.0)
-    @test_throws S.TimedOut Base.ScopedValues.with(() -> TS(u), S._CALL => st)
+    @test_throws S.TimedOut OSR.with_state(() -> TS(u), S.KERNEL, OSR.State(S.load_rules().base, time() - 1))
 end
 
 @testset "TrigSimplify, InertTrigQ; 4.7.5's tan(v/2) substitution" begin
@@ -1173,13 +1190,13 @@ end
         !S.FUNCS["InertTrigQ"](sin(X)) && !S.FUNCS["InertTrigQ"](sinh)
     # 4.7.2 #215, #250 (TrigSimplify); #205, #117, #294 (the tan(v/2) substitution). (Its
     # trials in Block have BLOCK_TIME seconds, and the first calls include compiling.)
-    S.BLOCK_TIME[] = 60
+    OSR.BLOCK_TIME[] = 60
     for u in (1 / (csc(X) + sin(X)), cos(X)^3 / (a * sin(X) + b * tan(X)), tan(X) / (cot(X) + csc(X)),
               sec(X)^2 / (a * cos(X) + b * sin(X)), cot(X) / (a * sin(X) + b * cos(X)))
         r = S.integrate(u, X; timeout = 60)
         @test r !== nothing && S._verify(r, u)
     end
-    S.BLOCK_TIME[] = 5
+    OSR.BLOCK_TIME[] = 5
     # #72 left to the rules after it: a fractional power (4.2.1.2 #58), and, after its time
     # in Block, complex coefficients (6.4.7 #50)
     @syms c d e
@@ -1261,7 +1278,7 @@ end
     @test isequal(S.integrate(sec(X) * tan(X), X), sec(X))
     r = S.integrate(X^2 * sin(a + b * X), X)
     @test r !== nothing && S._verify(r, X^2 * sin(a + b * X))
-    @test count(S.load_rules().index.inert) > 1000
+    @test count(S.load_rules().base.index.inert) > 1000
 end
 
 @testset "4.1.0.2 #16 only with b = 1 (OSR errata, b^n)" begin
@@ -1281,9 +1298,10 @@ end
 @testset "dependent linear factors: 1.4.1 #74/#75 before 1.1.1.x" begin
     X = S.X
     @syms c
-    @test S._dependent_linear(sqrt(c * X - 1) / (sqrt(1 - c * X) * (1 + c * X)))
-    @test !S._dependent_linear(sqrt(1 - c * X) * sqrt(1 + c * X))
-    @test !S._dependent_linear((X - 1)^2 * (1 - X))                   # integer powers
+    P(u) = OSR._proportional(S.KERNEL, S._s(u), X)
+    @test isequal(P(sqrt(c * X - 1) / (sqrt(1 - c * X) * (1 + c * X)))^2, -1) || P(sqrt(c * X - 1) / (sqrt(1 - c * X) * (1 + c * X))) !== nothing
+    @test P(sqrt(1 - c * X) * sqrt(1 + c * X)) === nothing
+    @test P((X - 1)^2 * (1 - X)) === nothing                          # integer powers
     # 1.1.1.3 #71 substituted sqrt(c x - 1)/sqrt(1 - c x), a constant, and gave an answer
     # with derivative 0 (from 7.2.5 #71)
     for u in (sqrt(c * X - 1) / (sqrt(1 - c * X) * (1 + c * X)), 1 / (sqrt(1 - c * X) * (1 + c * X) * sqrt(c * X - 1)))
@@ -1371,7 +1389,7 @@ end
 @testset "polynomial × exponential: deep by-parts recursion, rules skipped by the index" begin
     X = S.X
     R = S.load_rules()
-    ix = R.index
+    ix = R.base.index
     # 1.1.1.6 #5 (Px (a+bx)^m (c+dx)^n (e+fx)^p, PolyQ[Px]) only matches what is algebraic in x
     i = findfirst(r -> occursin("1.1.1.6-", r.file) && r.id == 5, R.rules)
     @test ix.algebraic[i]
@@ -1428,8 +1446,6 @@ end
     end
     # a term alone still has no antiderivative from the rules
     @test S.integrate(X * sqrt(cosh(X)), X; timeout = 60) === nothing
-    # a rule called outside an integration leaves the shared default state alone
-    @test S._NO_CALL.cand === nothing && isempty(S._NO_CALL.partial)
 end
 
 @testset "leftover integrals: csch (trig of i x), coefficients that are zero" begin
@@ -1440,10 +1456,10 @@ end
     r = S.integrate(f, X; timeout = 120)
     @test r !== nothing && S._verify(r, f)
     # _zero_ints: an integral with a zero coefficient goes, one with another stays
-    I1 = S._inert_int(X / sqrt(sin(im * X)))
+    I1 = OSR.inert_int(S.KERNEL, X / sqrt(sin(im * X)))
     y = im * csc(im * X)
-    @test isequal(S._zero_ints(X + I1 * (sqrt(y) / 3 - im * csc(im * X) / (3 * sqrt(y)))), X)
-    @test S._zero_ints(X + I1 * sqrt(y)) === nothing
+    @test isequal(OSR._zero_ints(S.KERNEL, X + I1 * (sqrt(y) / 3 - im * csc(im * X) / (3 * sqrt(y)))), X)
+    @test OSR._zero_ints(S.KERNEL, X + I1 * sqrt(y)) === nothing
 end
 
 @testset "(c x)^r split by SymJ (e^2 x^2 sqrt(e x)): taken out as RUBI's 9.1 #14 does" begin
@@ -1716,12 +1732,14 @@ end
     @test S._apart_kernel(S._s(X * log(X)^2)) === nothing
 end
 
-@testset "cycle key: a sum's content taken out after cancelling its coefficients" begin
+@testset "cycles: 1.4.1 #2 and 1.1.1.7 #11" begin
     X = S.X
     @syms a b B C
     # 1.4.1 #2 then 1.1.1.7 #11 come back to (a + b x)^2 times this, times a constant
     w = S._s((B * a * b - C * a^2) / a + C * b * X)
     w7 = S._s(7 * (B * a * b - C * a^2) / a + 7 * C * b * X)
+    fp(u) = OSR.fingerprint(S.KERNEL, S._s(u), X)
+    @test OSR._alike(fp((a + b * X)^2 * w7), fp((a + b * X)^2 * w))
     @test isequal(S._cycle_key(S._s((a + b * X)^2 * w7)), S._cycle_key(S._s((a + b * X)^2 * w)))
     @test S._eq(S._primitive_sum(w7), w)
     F = "1-algebraic/1.1-binomial/1.1.1-linear/1.1.1.7-P(x)-(a+b-x)^m-(c+d-x)^n-(e+f-x)^p-(g+h-x)^q.json"
@@ -1972,4 +1990,27 @@ end
         w = S.integrate(u, X; timeout = 120)
         @test w === nothing || S._verify(w, S._s(u))
     end
+end
+
+@testset "the driver: OSRIntegrationBase's, with SymJOSR's steps" begin
+    R = S.load_rules()
+    @test R.base.rules === R.rules
+    for u in ((a + b*x)^3, x * exp(-x), log(x)^2, 1 / (x^3 + 1), sin(x)^2, tan(x)^3, 1 / (a + b*sin(x)), exp(x) * sin(x),
+              x^2 * asin(x), x * cosh(x), sqrt(x^2 + 1), x^m * (a + b*x), (1 + x) / sqrt(a + b*x),
+              (d*x)^(5//2) * asinh(c*x),                      # a power SymJ splits: _frac_power_int
+              1 / (1 + sqrt(1 - x^2)),                        # _root_denominator_int
+              x * sqrt(cos(x)) + x / cos(x)^(3//2),           # integrals that cancel: partial.jl
+              sqrt(1 - c*x) / (x * sqrt(c*x - 1)))            # proportional factors
+        @test isantiderivative(S.integrate(u, x; timeout = 120), u)
+    end
+    r = S.integrate((a + b*x)^3, x; trace = true)
+    @test r.status === :integrated && [s.id for s in r.steps] == [4]
+    @test S.integrate(sin(x)^20 * exp(x)^3 * log(x + a), x; timeout = 0.0, trace = true).status === :timeout
+    # a head added to FUNCS is one a rule can use, and OSR's own if SymJOSR has none
+    @test unknown(Any["NoSuchHeadQ", "a"]) == Set(["NoSuchHeadQ"])
+    S.@osrfunc NoSuchHeadQ(u) = u == 3
+    @test isempty(unknown(Any["NoSuchHeadQ", "a"])) && OSR.ev(Any["NoSuchHeadQ", "a"], ctx(Dict{Symbol,Any}(:a => Sym(3))))
+    delete!(S.FUNCS, "NoSuchHeadQ")
+    p = S.test_problems(files = ["1.1.1.5-"], rules = R, timeout = 30).counts
+    @test p[:wrong] == p[:error] == p[:timeout] == 0 && p[:verified] == 34
 end

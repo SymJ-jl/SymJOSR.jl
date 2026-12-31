@@ -28,8 +28,8 @@ Not registered yet: `SymJ` is taken from GitHub through `[sources]` (Julia 1.12+
 * **Constraints become guards.** A rule's SymJ right side checks RUBI's constraints and
   returns `nothing` to reject the match, so the matcher goes on to the next match.
 * **Heads are a registry.** Each OSR head (a predicate such as `IGtQ`, a utility such as
-  `ExpandIntegrand`, a function such as `ArcTanh`) is one entry in `SymJOSR.FUNCS` or
-  `SymJOSR.SPECIAL`. A rule using a head without an entry is skipped, not loaded
+  `ExpandIntegrand`, a function such as `ArcTanh`) is one entry in `SymJOSR.FUNCS`; those
+  whose arguments are not evaluated first (`If`, `With`, `Int`) are the base's. A rule using a head without an entry is skipped, not loaded
   wrongly; `SymJOSR.unsupported_heads(load_rules())` is the to-do list.
 * **OSR's errata.** OSR keeps `rules/` exactly as converted from RUBI and lists
   corrections separately, in `docs/rubi-errata.json`: rules RUBI states wrongly
@@ -38,6 +38,15 @@ Not registered yet: `SymJ` is taken from GitHub through `[sources]` (Julia 1.12+
   record (`load_rules().errata` lists those applied; a stale record gives a warning).
 * **RUBI's load order.** Rules are tried in the order RUBI 4.16.1's `Rubi.m` loads
   them (`src/rubi_load_order.txt`), not in section order: priority depends on it.
+
+## The shared code
+
+[OSRIntegrationBase](https://github.com/SymJ-jl/OSRIntegrationBase.jl) has what does not depend on SymJ: reading OSR's rules, evaluating
+their guards and results, and the driver (the search over the rules, cycles, integrals that
+cancel, the time limit). A symbolic package supplies a `Kernel`: its expressions, its
+matcher, its algebra. `src/kernel.jl` is SymJ's; SymbolicUtilsOSR has one for
+SymbolicUtils. RUBI's predicates and utilities are SymJOSR's own (`SymJOSR.FUNCS`); the
+base has a smaller set of its own, used for a head that `FUNCS` lacks.
 
 ## Measuring
 

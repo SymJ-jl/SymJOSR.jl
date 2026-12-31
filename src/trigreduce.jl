@@ -12,8 +12,8 @@
 
 # ω or -ω, whichever is the representative of the pair (its lead coefficient positive)
 function _freq_sign(w::Sym)
-    t = w.kind == SymJ.ADD ? (iszero(w.num) ? Sym(w.coefs[1]) : Sym(w.num)) :
-        w.kind == SymJ.MUL ? Sym(w.num) : w
+    t = issum(w) ? (iszero(constterm(w)) ? Sym(termcoefs(w)[1]) : Sym(constterm(w))) :
+        isprod(w) ? Sym(coef(w)) : w
     _isrational(t) && _rat(t) < 0 ? -1 : 1
 end
 
@@ -69,11 +69,11 @@ function _trig_reduce_term(t::Sym)
     trig, hyp, rest = Dict{Sym,Sym}(SymJ.ZERO => SymJ.ONE), Dict{Sym,Sym}(SymJ.ZERO => SymJ.ONE), SymJ.ONE
     n = 0
     for f in fs
-        b, e = f.kind == SymJ.POW ? (f.args[1], f.args[2]) : (f, SymJ.ONE)
-        if b.kind == SymJ.FN && b.name in (:sin, :cos, :sinh, :cosh) && length(b.args) == 1 && _isinteger(e) && _rat(e) > 0
+        b, e = base_exp(f)
+        if isfn1(b, (:sin, :cos, :sinh, :cosh)) && _isinteger(e) && _rat(e) > 0
             k = Int(_rat(e)); n += k
-            fr = _freqs(b.name, b.args[1], k)
-            b.name in (:sinh, :cosh) ? (hyp = _mul_freqs(hyp, fr)) : (trig = _mul_freqs(trig, fr))
+            fr = _freqs(fnname(b), fnarg(b), k)
+            fnname(b) in (:sinh, :cosh) ? (hyp = _mul_freqs(hyp, fr)) : (trig = _mul_freqs(trig, fr))
         else
             rest *= f
         end
@@ -95,11 +95,11 @@ end
 # sin(3a + 3b x)
 function _normalize_trig_reduce(t::Sym)
     function g(f)
-        b, e = f.kind == SymJ.POW ? (f.args[1], f.args[2]) : (f, SymJ.ONE)
-        b.kind == SymJ.FN && length(b.args) == 1 && b.name in (:sin, :cos, :sinh, :cosh) ?
-            apply_function(b.name, Sym[expand(b.args[1])])^e : f
+        b, e = base_exp(f)
+        isfn1(b, (:sin, :cos, :sinh, :cosh)) ?
+            apply_function(fnname(b), Sym[expand(fnarg(b))])^e : f
     end
-    t.kind == SymJ.MUL ? prod(g, _factors(t); init = SymJ.ONE) : g(t)
+    isprod(t) ? prod(g, _factors(t); init = SymJ.ONE) : g(t)
 end
 
 # ExpandTrigReduce[u, x] and ExpandTrigReduce[u, v, x]: u times the reduced v, term by term
