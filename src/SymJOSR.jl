@@ -11,7 +11,7 @@ using SymJ, SymJOSR
 SymJOSR.integrate((a + b*x)^3, x)
 ```
 
-The rule data is downloaded on first use; see [`SymJOSR.rules_dir`](@ref).
+The rules are OSRIntegrationBase's; see [`SymJOSR.rules_dir`](@ref).
 """
 module SymJOSR
 
@@ -19,10 +19,10 @@ module SymJOSR
 # not finish (the docstrings' processing is re-inferred, for over an hour on CI)
 using SymJ
 using SymJ: Sym, subs
-import CodecZlib, Downloads, JSON, Random, Scratch, Tar
+import JSON, Random
 
 include("access.jl")
-include("fetch.jl")
+include("rulesdir.jl")
 include("errata.jl")
 include("osr.jl")
 include("heads.jl")
@@ -63,6 +63,7 @@ function _symj_antiderivative(f::Sym, x::Sym; timeout::Real = 30.0, kw...)
 end
 
 function __init__()
+    _rules_init()
     _register_functions()
     _register_integrator()
 end

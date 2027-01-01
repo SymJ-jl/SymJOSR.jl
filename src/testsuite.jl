@@ -161,7 +161,7 @@ expected result is `Unintegrable[...]` or `CannotIntegrate[...]`), `:timeout` an
 Gives the counts and, per problem, `(file, id, status, integrand, result)`.
 """
 function test_problems(; files, rules::RuleSet = load_rules(), timeout::Real = 5.0, verbose::Bool = false)
-    root = joinpath(rules_dir(), "tests")
+    root = joinpath(upstream_dir(), "tests")
     out = NamedTuple[]
     counts = Dict(s => 0 for s in (:verified, :wrong, :unevaluated, :unintegrable, :timeout, :error, :skipped))
     for (d, _, fs) in walkdir(root), f in sort(fs)

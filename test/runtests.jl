@@ -129,7 +129,7 @@ end
     @test e.kind == SymJ.ADD && iszero(simplify(e - X^3 * sqrt(a + b * X)))
 end
 
-# the rules come from SYMJOSR_INTEGRATION_DIR or a download
+# the rules: OSRIntegrationBase's artifact, or OSR_RULES_DIR (SYMJOSR_INTEGRATION_DIR)
 @testset "With and Condition" begin
     # With[{v = e, …}, body]: the values see the rule's names, all at once
     c = ctx(Dict{Symbol,Any}(:a => Sym(2)))
@@ -1363,7 +1363,7 @@ end
     u = S.read_osr(Any["Apply", Any["Apply", Any["Derivative", "m"], Any["List", "f"]], Any["List", "x"]])
     @test isequal(u, d)
     R = S.load_rules()
-    t = only(filter(x -> x["id"] == 80, S.JSON.parsefile(joinpath(S.rules_dir(), "tests/8-special/8.10-Formal-derivatives.json"))["tests"]))
+    t = only(filter(x -> x["id"] == 80, S.JSON.parsefile(joinpath(S.upstream_dir(), "tests/8-special/8.10-Formal-derivatives.json"))["tests"]))
     @test first(S._run_problem(t["expression"], R, 30.0; expected = t["expected_result"])) === :verified
 end
 
@@ -1381,7 +1381,7 @@ end
     R = S.load_rules()
     for (file, id) in (("5-inverse/5.4-inverse/5.4.1-Inverse-cotangent-functions.json", 225),
                        ("7-inverse/7.4-inverse/7.4.1-Inverse-hyperbolic-cotangent-functions.json", 291))
-        t = only(filter(x -> x["id"] == id, S.JSON.parsefile(joinpath(S.rules_dir(), "tests", file))["tests"]))
+        t = only(filter(x -> x["id"] == id, S.JSON.parsefile(joinpath(S.upstream_dir(), "tests", file))["tests"]))
         @test first(S._run_problem(t["expression"], R, 60.0; expected = t["expected_result"])) === :verified
     end
 end
@@ -1744,7 +1744,7 @@ end
     @test S._eq(S._primitive_sum(w7), w)
     F = "1-algebraic/1.1-binomial/1.1.1-linear/1.1.1.7-P(x)-(a+b-x)^m-(c+d-x)^n-(e+f-x)^p-(g+h-x)^q.json"
     for id in (16, 21)
-        t = only(filter(t -> t["id"] == id, S.JSON.parsefile(joinpath(S.rules_dir(), "tests", F))["tests"]))
+        t = only(filter(t -> t["id"] == id, S.JSON.parsefile(joinpath(S.upstream_dir(), "tests", F))["tests"]))
         u = S.read_osr(t["expression"])
         r = S.integrate(u, X; timeout = 120)
         @test r !== nothing && S._verify(r, u)
@@ -1772,7 +1772,7 @@ end
     # 1/((d + i c d x)^k (1 + c^2 x^2)), and 22 problems of 5.3.4 had no answer or timed out
     X = S.X
     F = "5-inverse/5.3-inverse/5.3.4-u-(a+b-arctan(c-x))^p.json"
-    tests = S.JSON.parsefile(joinpath(S.rules_dir(), "tests", F))["tests"]
+    tests = S.JSON.parsefile(joinpath(S.upstream_dir(), "tests", F))["tests"]
     # x^-1 and p = 1, k = 3; x^-1 and p = 2, k = 2; p = 3, k = 3
     for id in (63, 108, 125)
         u = S.read_osr(only(filter(t -> t["id"] == id, tests))["expression"])

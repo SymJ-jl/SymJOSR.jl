@@ -95,12 +95,6 @@ _has_partial(e::QuoteNode) = _has_partial(e.value)
 _has_partial(e::Union{Number,Function}) = false
 _has_partial(e) = occursin('∂', string(e))
 
-# RUBI's load order. The rule files are tried in this order, and a rule's priority is its
-# place in it: Rubi.m's order is not section order (1.4.1, which integrates sums term by
-# term, comes after 1.1-1.3), and some files in the OSR tree are not loaded by RUBI 4.16.1.
-const RUBI_LOAD_ORDER = filter!(l -> !isempty(l) && !startswith(l, '#'),
-    readlines(joinpath(@__DIR__, "rubi_load_order.txt")))
-
 # a path relative to root with / as separator on every system: rule files are named
 # this way (HOST_MISSING, the `files` filters), and relpath gives \ on Windows
 _relpath(p, root) = replace(relpath(p, root), '\\' => '/')
@@ -108,22 +102,12 @@ _relpath(p, root) = replace(relpath(p, root), '\\' => '/')
 """
     rule_files(dir = rules_dir()) -> Vector{String}
 
-The rule files, relative to `rules/`, in RUBI's load order. A file of RUBI's that the
-OSR tree does not have is left out with a warning.
+The rule files, relative to `rules/`, in RUBI's load order (OSRIntegrationBase's
+`RUBI_LOAD_ORDER`: Rubi.m's order is not section order, and some files in the OSR tree are
+not loaded by RUBI 4.16.1). A file of RUBI's that the tree does not have is left out with
+a warning.
 """
-function rule_files(dir = rules_dir())
-    root = joinpath(dir, "rules")
-    bybase = Dict{String,String}()
-    for (d, _, fs) in walkdir(root), f in fs
-        endswith(f, ".json") && f != "meta.json" && (bybase[f[1:end-5]] = _relpath(joinpath(d, f), root))
-    end
-    out = String[]
-    for n in RUBI_LOAD_ORDER
-        f = get(bybase, replace(n, ' ' => '-'), nothing)
-        f === nothing ? @warn("SymJOSR: RUBI rule file $n is not in the OSR tree") : push!(out, f)
-    end
-    out
-end
+rule_files(dir = rules_dir()) = [_relpath(f, joinpath(dir, "rules")) for f in OSR.rule_files(dir)]
 
 # the rule r of the file f, or the heads and names in it that have no meaning here
 _mkrule(f, r) = OSR.load_rule(KERNEL, f, r)

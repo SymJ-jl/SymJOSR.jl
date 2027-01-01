@@ -16,12 +16,15 @@ Not registered yet: `SymJ` is taken from GitHub through `[sources]` (Julia 1.12+
 
 ## How it works
 
-* **Rules are data, fetched at run time.** On first use the Integration repository is
-  downloaded (its `main` branch, as a tarball) and cached with Scratch.jl.
-  `SymJOSR.update_rules!()` fetches it again; `update_rules!(ref = "<tag or sha>")`
-  pins a version; `SymJOSR.rules_version()` says what is loaded. To work against a
-  local checkout, set `ENV["SYMJOSR_INTEGRATION_DIR"]` or call
-  `SymJOSR.use_rules_dir!(dir)`.
+* **Rules are data, from OSRIntegrationBase.** By default they are its
+  `osr-rules-condensed` artifact: the rule files of one Integration commit, without
+  their provenance, which Pkg downloads with the package and which then work offline.
+  `SymJOSR.update_rules!()` downloads the Integration repository's `main` branch (as a
+  tarball, cached with Scratch.jl) and uses it; `update_rules!(ref = "<tag or sha>")`
+  another version; `SymJOSR.rules_version()` says what is loaded. To work against a
+  local checkout, set `ENV["OSR_RULES_DIR"]` (or `SYMJOSR_INTEGRATION_DIR`) or call
+  `SymJOSR.use_rules_dir!(dir)`. The test problems are not in the artifact:
+  `SymJOSR.test_problems` downloads the Integration tree of the rules' commit for them.
 * **Patterns become SymJ patterns.** `a_` is `~a`, `a.` (a default) is `~!a`, `F_[u]`
   is `(~F)(u)`. The integration variable is renamed to a reserved symbol before
   matching, so patterns hold it as a literal.
